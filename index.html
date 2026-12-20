@@ -22,23 +22,69 @@
     <script>
       (function () {
         var booted = false;
+        function showDiagnostic(title, detail) {
+          var root = document.getElementById('root');
+          if (!root || root.children.length > 0) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;">' +
+            '<div style="max-width:520px;background:#0d111a;border:1px solid rgba(201,151,44,0.4);border-radius:16px;padding:28px;font-family:system-ui,sans-serif;">' +
+            '<h1 style="margin:0 0 10px;font-family:Cinzel,Georgia,serif;color:#f5d47a;font-size:22px;">' + title + '</h1>' +
+            '<p style="margin:0;font-size:13px;line-height:1.6;color:#cbd5e1;word-break:break-word;">' + detail + '</p>' +
+            '</div></div>';
+        }
+        function tryDocsOrError(reason) {
+          if (location.protocol !== 'file:') {
+            fetch('./docs/index.html', { method: 'HEAD' })
+              .then(function (d) {
+                if (d.ok) location.replace('./docs/index.html');
+                else showDiagnostic('Azeroth Survivorz 2d', reason);
+              })
+              .catch(function () {
+                showDiagnostic('Azeroth Survivorz 2d', reason);
+              });
+            return;
+          }
+          showDiagnostic('Azeroth Survivorz 2d', reason);
+        }
         function loadStaticBundle() {
           if (booted) return;
           var root = document.getElementById('root');
           if (root && root.children.length > 0) return;
           booted = true;
+          window.addEventListener('error', function (ev) {
+            var r = document.getElementById('root');
+            if (!r || r.children.length > 0) return;
+            var msg = (ev && ev.message) ? String(ev.message) : 'Script error while starting the game.';
+            showDiagnostic('Startup Error', msg);
+          });
           var link = document.createElement('link');
           link.rel = 'stylesheet';
           link.href = './app.bundle.css';
           document.head.appendChild(link);
           var script = document.createElement('script');
-          script.type = 'module';
           script.src = './app.bundle.js';
+          script.defer = true;
+          script.onerror = function () {
+            tryDocsOrError(
+              'Could not load <code>app.bundle.js</code> from the same folder as <code>index.html</code>. Make sure you uploaded <code>index.html</code>, <code>app.bundle.js</code>, and <code>app.bundle.css</code> from the extracted ZIP into your GitHub repository root.'
+            );
+          };
           document.body.appendChild(script);
+          setTimeout(function () {
+            var r = document.getElementById('root');
+            if (!r || r.children.length > 0) return;
+            tryDocsOrError(
+              'The game script did not finish starting. Check your browser console (F12) for errors and confirm <code>app.bundle.js</code> and <code>app.bundle.css</code> are uploaded next to <code>index.html</code>.'
+            );
+          }, 4000);
         }
         var rawSrc = document.querySelector('script[src="/src/main.tsx"]');
         if (!rawSrc) return;
         rawSrc.addEventListener('error', loadStaticBundle);
+        if (location.protocol === 'file:') {
+          loadStaticBundle();
+          return;
+        }
         setTimeout(function () {
           var root = document.getElementById('root');
           if (root && root.children.length > 0) return;
@@ -49,7 +95,7 @@
               loadStaticBundle();
             })
             .catch(loadStaticBundle);
-        }, 500);
+        }, 400);
       })();
     </script>
     <!-- STATIC_FALLBACK_END -->
