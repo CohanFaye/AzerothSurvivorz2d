@@ -1,0 +1,6 @@
+{
+  "name": "Azeroth Survivorz 2d",
+  "description": "A Vampire Survivors-style dark-fantasy action game set across 24 World of Warcraft zones with 13 classes, 26 races, talent trees, tier armor sets, and 10-minute boss runs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
