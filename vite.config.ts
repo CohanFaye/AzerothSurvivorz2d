@@ -16,6 +16,12 @@ export default defineConfig(() => {
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
+        transformIndexHtml(html: string): string {
+          return html.replace(
+            /\s*<!--\s*STATIC_FALLBACK_START\s*-->[\s\S]*?<!--\s*STATIC_FALLBACK_END\s*-->/,
+            ''
+          );
+        },
         closeBundle(error?: Error): void {
           if (error) {
             return;
@@ -30,6 +36,25 @@ export default defineConfig(() => {
             const docsDir = path.resolve(__dirname, 'docs');
             fs.rmSync(docsDir, {recursive: true, force: true});
             fs.cpSync(distDir, docsDir, {recursive: true, force: true});
+
+            const assetsDir = path.resolve(distDir, 'assets');
+            if (fs.existsSync(assetsDir)) {
+              const files = fs.readdirSync(assetsDir);
+              const jsFile = files.find((f) => /^index-.*\.js$/.test(f));
+              const cssFile = files.find((f) => /^index-.*\.css$/.test(f));
+              if (jsFile) {
+                fs.copyFileSync(
+                  path.join(assetsDir, jsFile),
+                  path.resolve(__dirname, 'app.bundle.js')
+                );
+              }
+              if (cssFile) {
+                fs.copyFileSync(
+                  path.join(assetsDir, cssFile),
+                  path.resolve(__dirname, 'app.bundle.css')
+                );
+              }
+            }
           }
         },
       },

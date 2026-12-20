@@ -18,46 +18,40 @@
   <body data-state="title">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <!-- STATIC_FALLBACK_START -->
     <script>
       (function () {
+        var booted = false;
+        function loadStaticBundle() {
+          if (booted) return;
+          var root = document.getElementById('root');
+          if (root && root.children.length > 0) return;
+          booted = true;
+          var link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = './app.bundle.css';
+          document.head.appendChild(link);
+          var script = document.createElement('script');
+          script.type = 'module';
+          script.src = './app.bundle.js';
+          document.body.appendChild(script);
+        }
         var rawSrc = document.querySelector('script[src="/src/main.tsx"]');
         if (!rawSrc) return;
-        function showMessage(text) {
-          var root = document.getElementById('root');
-          if (!root || root.children.length > 0) return;
-          root.innerHTML =
-            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;">' +
-            '<div style="max-width:460px;background:#0d111a;border:1px solid rgba(201,151,44,0.35);border-radius:16px;padding:28px;">' +
-            '<h1 style="margin:0 0 10px;font-family:Cinzel,Georgia,serif;color:#f5d47a;font-size:22px;">Azeroth Survivorz 2d</h1>' +
-            '<p style="margin:0;font-size:13px;line-height:1.6;color:#cbd5e1;">' + text + '</p>' +
-            '</div></div>';
-        }
-        if (location.protocol === 'file:') {
-          showMessage('This game needs to be served over HTTP (not opened directly as a local file). Upload the folder to GitHub Pages (Source: GitHub Actions or Branch main /docs) or run <code>npm install &amp;&amp; npm run dev</code> locally.');
-          return;
-        }
+        rawSrc.addEventListener('error', loadStaticBundle);
         setTimeout(function () {
           var root = document.getElementById('root');
-          if (!root || root.children.length > 0) return;
+          if (root && root.children.length > 0) return;
           fetch(rawSrc.getAttribute('src'), { method: 'GET' })
             .then(function (r) {
               var ct = (r.headers.get('content-type') || '').toLowerCase();
               if (r.ok && ct.indexOf('javascript') !== -1) return;
-              return fetch('./docs/index.html', { method: 'HEAD' }).then(function (d) {
-                if (d.ok) location.replace('./docs/index.html');
-                else showMessage('In GitHub go to <strong>Settings &rarr; Pages</strong> and set Source to <strong>GitHub Actions</strong> or <strong>Deploy from a branch &rarr; main /docs</strong>.');
-              });
+              loadStaticBundle();
             })
-            .catch(function () {
-              fetch('./docs/index.html', { method: 'HEAD' })
-                .then(function (d) {
-                  if (d.ok) location.replace('./docs/index.html');
-                  else showMessage('In GitHub go to <strong>Settings &rarr; Pages</strong> and set Source to <strong>GitHub Actions</strong> or <strong>Deploy from a branch &rarr; main /docs</strong>.');
-                })
-                .catch(function () {});
-            });
-        }, 800);
+            .catch(loadStaticBundle);
+        }, 500);
       })();
     </script>
+    <!-- STATIC_FALLBACK_END -->
   </body>
 </html>
