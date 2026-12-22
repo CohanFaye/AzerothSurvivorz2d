@@ -39,6 +39,12 @@
   }
 }
 
+.gp-focus {
+  outline: 2.5px solid #f5d07a !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 4px rgba(245, 208, 122, 0.25), 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+}
+
 .font-display {
   font-family: 'Cinzel', Georgia, serif;
   letter-spacing: 0.04em;

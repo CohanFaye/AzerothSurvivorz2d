@@ -325,7 +325,7 @@ export function GameHud({
                 }}
                 className="pointer-events-auto ghost-action rounded-lg px-3.5 py-1.5 mt-1 text-[11px] font-semibold text-slate-200 hover:text-[#f5d07a] cursor-pointer"
               >
-                Skip (Space)
+                {hud.gamepadConnected ? 'Skip (Space / A)' : 'Skip (Space)'}
               </button>
             )}
           </div>
@@ -355,10 +355,20 @@ export function GameHud({
                 title={`${sp.name} (Rank ${sp.level}) · ${sp.kind}`}
                 className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-black/55 border flex items-center justify-center overflow-hidden"
                 style={{
-                  borderColor: onCd ? 'rgba(255,255,255,0.12)' : `${sp.color}88`,
+                  borderColor: onCd
+                    ? 'rgba(255,255,255,0.12)'
+                    : sp.color === '#090b10'
+                      ? '#00f5ff'
+                      : `${sp.color}aa`,
+                  boxShadow:
+                    !onCd && (sp.color === '#090b10' || sp.color === '#00f5ff')
+                      ? '0 0 10px rgba(0, 245, 255, 0.5)'
+                      : !onCd && hud.classId === 'demonhunter'
+                        ? '0 0 8px rgba(232, 121, 249, 0.45)'
+                        : undefined,
                 }}
               >
-                <SpellGlyph kind={sp.kind} color={sp.color} />
+                <SpellGlyph kind={sp.kind} color={sp.color === '#090b10' ? '#00f5ff' : sp.color} />
 
                 {/* Vertical cooldown sweep */}
                 {onCd && (

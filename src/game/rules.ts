@@ -9,10 +9,13 @@ import {
   WOW_ZONES,
 } from './data';
 import {
+  ARMOR_SET_BONUS_SLOTS,
+  ARMOR_SLOT_COUNT,
   ARMOR_TIER_PRICES,
   ARMOR_TIERS,
   getClassTierGear,
   getEquippedArmorSlots,
+  getExtraSlotBonus,
   getWeaponTierBonus,
   SlotTier,
   TierNumber,
@@ -21,6 +24,7 @@ import {
 import { CLASS_TALENT_TREES } from './talents';
 import {
   ArmorSetDef,
+  CardinalDir,
   ClassDef,
   ClassSavedStats,
   DungeonDifficulty,
@@ -29,6 +33,7 @@ import {
   MetaState,
   RaceDef,
   SpellWithClass,
+  SpriteAnimFrame,
   TalentDef,
   TalentSpecDef,
   UpgradeChoice,
@@ -170,7 +175,7 @@ export function applyBetaUnlocks(meta: MetaState): MetaState {
       next.classSavedLevels[cls.id] = 1;
     }
     for (const tier of ARMOR_TIERS) {
-      next.ownedPieces[`${cls.id}_t${tier}`] = [0, 1, 2, 3, 4];
+      next.ownedPieces[`${cls.id}_t${tier}`] = Array.from({ length: ARMOR_SLOT_COUNT }, (_, i) => i);
     }
   }
 
@@ -183,7 +188,7 @@ export function isBetaUnlockedSave(meta: MetaState): boolean {
   const hasAllZones = WOW_ZONES.every((z) => meta.unlockedZones.includes(z.id));
   const hasAllCleared = ALL_LOCATIONS.every((loc) => meta.clearedZones?.includes(loc.id));
   const hasAllGear = WOW_CLASSES.every((c) =>
-    ARMOR_TIERS.every((t) => (meta.ownedPieces[`${c.id}_t${t}`]?.length ?? 0) >= 5)
+    ARMOR_TIERS.every((t) => (meta.ownedPieces[`${c.id}_t${t}`]?.length ?? 0) >= ARMOR_SLOT_COUNT)
   );
   return hasAllClasses && hasAllRaces && hasAllZones && hasAllCleared && hasAllGear;
 }
@@ -811,7 +816,7 @@ export function getOwnedSetCount(meta: MetaState, setId: string): number {
 
 export function getEquippedSetCount(meta: MetaState, clsId: string, tier: TierNumber): number {
   const slots = getEquippedArmorSlots(meta.ownedPieces, clsId, meta.equippedPieces);
-  return slots.filter((t) => t === tier).length;
+  return ARMOR_SET_BONUS_SLOTS.filter((idx) => slots[idx] === tier).length;
 }
 
 export function computeTalentBonuses(meta: MetaState, clsId: string): MetaBonuses {
@@ -870,9 +875,23 @@ export function computeGearBonuses(
     weapon.leech += weaponBonus.leech;
   }
 
+  // Direct stat bonuses from extra armor & jewelry slots (indices 5..14)
+  for (let idx = 5; idx < ARMOR_SLOT_COUNT; idx++) {
+    const bonus = getExtraSlotBonus(idx, equippedSlots[idx]);
+    if (!bonus) continue;
+    if (bonus.dmg) armorSet.dmg += bonus.dmg;
+    if (bonus.cd) armorSet.cd += bonus.cd;
+    if (bonus.area) armorSet.area += bonus.area;
+    if (bonus.spd) armorSet.spd += bonus.spd;
+    if (bonus.hp) armorSet.hp += bonus.hp;
+    if (bonus.armor) armorSet.armor += bonus.armor;
+    if (bonus.regen) armorSet.regen += bonus.regen;
+    if (bonus.leech) armorSet.leech += bonus.leech;
+  }
+
   // Equipped tier set bonuses (2pc and 4pc)
   ARMOR_TIERS.forEach((tier) => {
-    const cnt = equippedSlots.filter((t) => t === tier).length;
+    const cnt = ARMOR_SET_BONUS_SLOTS.filter((idx) => equippedSlots[idx] === tier).length;
     if (tier === 1) {
       if (cnt >= 2) {
         armorSet.dmg += 0.12;
@@ -1103,6 +1122,7 @@ export function getRacePassiveMultipliers(raceId: string): {
     case 'nightelf': return { xpMult: 1, goldMult: 1, bonusArmor: 0, moveMult: 1.06, cdrMult: 1, bonusHp: 0, dmgMult: 1, areaMult: 1, bonusRegen: 0 };
     case 'troll': return { xpMult: 1, goldMult: 1, bonusArmor: 0, moveMult: 1.07, cdrMult: 1, bonusHp: 0, dmgMult: 1, areaMult: 1, bonusRegen: 0 };
     case 'haranir': return { xpMult: 1, goldMult: 1, bonusArmor: 0, moveMult: 1.08, cdrMult: 1, bonusHp: 0, dmgMult: 1, areaMult: 1, bonusRegen: 0 };
+    case 'skyelf': return { xpMult: 1, goldMult: 1, bonusArmor: 0, moveMult: 1.09, cdrMult: 1, bonusHp: 0, dmgMult: 1, areaMult: 1, bonusRegen: 0 };
     case 'gnome': return { xpMult: 1, goldMult: 1, bonusArmor: 0, moveMult: 1, cdrMult: 0.92, bonusHp: 0, dmgMult: 1, areaMult: 1, bonusRegen: 0 };
     case 'mechagnome': return { xpMult: 1, goldMult: 1, bonusArmor: 0, moveMult: 1, cdrMult: 0.90, bonusHp: 0, dmgMult: 1, areaMult: 1, bonusRegen: 0 };
     case 'bloodelf': return { xpMult: 1, goldMult: 1, bonusArmor: 0, moveMult: 1, cdrMult: 0.93, bonusHp: 0, dmgMult: 1, areaMult: 1, bonusRegen: 0 };
@@ -1365,3 +1385,98 @@ export function getXpShardStyle(kind: XpShardKind): XpShardStyle {
     burstCount: 4,
   };
 }
+
+/**
+ * Map a radian angle (0 = right, +PI/2 = down, PI = left, -PI/2 = up) to a
+ * cardinal sprite direction with an optional hysteresis margin around diagonals
+ * to prevent rapid flickering.
+ */
+export function angleToCardinalDir(angle: number, prevDir?: CardinalDir): CardinalDir {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const absX = Math.abs(cos);
+  const absY = Math.abs(sin);
+  const hysteresis = prevDir ? 0.16 : 0;
+
+  if (prevDir === 'left' || prevDir === 'right') {
+    if (absY <= absX + hysteresis) {
+      return cos >= 0 ? 'right' : 'left';
+    }
+    return sin >= 0 ? 'down' : 'up';
+  }
+  if (prevDir === 'up' || prevDir === 'down') {
+    if (absX <= absY + hysteresis) {
+      return sin >= 0 ? 'down' : 'up';
+    }
+    return cos >= 0 ? 'right' : 'left';
+  }
+  if (absX >= absY) {
+    return cos >= 0 ? 'right' : 'left';
+  }
+  return sin >= 0 ? 'down' : 'up';
+}
+
+export function vectorToCardinalDir(
+  dx: number,
+  dy: number,
+  prevDir: CardinalDir = 'down'
+): CardinalDir {
+  if (Math.hypot(dx, dy) < 0.001) return prevDir;
+  return angleToCardinalDir(Math.atan2(dy, dx), prevDir);
+}
+
+export function cardinalDirToAngle(dir: CardinalDir): number {
+  switch (dir) {
+    case 'right':
+      return 0;
+    case 'down':
+      return Math.PI * 0.5;
+    case 'left':
+      return Math.PI;
+    case 'up':
+      return -Math.PI * 0.5;
+  }
+}
+
+/**
+ * Returns the hero's weapon/hand world offset relative to sprite center so
+ * beams, projectiles, and cleave arcs emerge cleanly from the character's
+ * held weapon or cast hand across all 4 cardinal directions.
+ */
+export function getWeaponMountOffset(
+  dir: CardinalDir,
+  spriteSize: number,
+  aimAngle?: number
+): { x: number; y: number } {
+  const r = spriteSize * 0.34;
+  if (dir === 'up') {
+    return { x: spriteSize * 0.14, y: -spriteSize * 0.28 };
+  }
+  if (dir === 'down') {
+    return { x: spriteSize * 0.22, y: spriteSize * 0.1 };
+  }
+  if (dir === 'left') {
+    return { x: -r, y: aimAngle !== undefined ? Math.sin(aimAngle) * spriteSize * 0.12 - 2 : -2 };
+  }
+  return { x: r, y: aimAngle !== undefined ? Math.sin(aimAngle) * spriteSize * 0.12 - 2 : -2 };
+}
+
+/**
+ * Maps accumulated walk distance to a 4-frame running cycle (0..3).
+ * Frame 0 is neutral contact / idle stance.
+ */
+export function getRunFrame(walkDist: number, moving: boolean): SpriteAnimFrame {
+  if (!moving) return 0;
+  return (Math.floor(walkDist / 11) % 4) as SpriteAnimFrame;
+}
+
+/**
+ * Converts remaining attack animation timer into discrete pose frames:
+ * 0 = resting, 1 = wind-up/lift, 2 = active strike/release.
+ */
+export function getAttackPoseFromTimer(timer: number, duration: number): 0 | 1 | 2 {
+  if (timer <= 0 || duration <= 0) return 0;
+  const elapsedRatio = 1 - Math.max(0, Math.min(1, timer / duration));
+  return elapsedRatio < 0.32 ? 1 : 2;
+}
+

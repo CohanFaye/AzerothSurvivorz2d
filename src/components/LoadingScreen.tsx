@@ -17,8 +17,8 @@ interface LoadingStage {
 
 const LOADING_STAGES: LoadingStage[] = [
   { maxPct: 16, label: 'Initializing realm engine…' },
-  { maxPct: 36, label: 'Loading 13 classes & 26 races…' },
-  { maxPct: 60, label: 'Generating 24 zones & 24 dungeons…' },
+  { maxPct: 36, label: 'Loading 13 classes & 27 races…' },
+  { maxPct: 60, label: 'Generating 23 zones & 23 dungeons…' },
   { maxPct: 78, label: 'Preparing spell evolutions & tier armor sets…' },
   { maxPct: 92, label: 'Restoring local save data from this computer…' },
   { maxPct: 99, label: 'Synchronizing talent trees & hero preview…' },
@@ -234,7 +234,7 @@ export function LoadingScreen({
           Azeroth Survivorz <span className="text-gold-400">2d</span>
         </h1>
         <p className="mt-1.5 text-xs tracking-wide text-slate-400 uppercase">
-          13 Classes · 26 Races · 24 Zones · 24 Dungeons
+          13 Classes · 27 Races · 23 Zones · 23 Dungeons
         </p>
 
         {/* Loading Bar Frame */}

@@ -261,7 +261,18 @@ export function ClassStatsPanel({
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-display text-lg font-black leading-none" style={{ color: cls.color }}>
+              <h3
+                className="font-display text-lg font-black leading-none"
+                style={{
+                  color: cls.id === 'evoker' ? '#f8fafc' : cls.color,
+                  textShadow:
+                    cls.id === 'evoker'
+                      ? '0 0 10px rgba(0, 245, 255, 0.9), 0 0 2px #090b10'
+                      : cls.id === 'demonhunter'
+                        ? '0 0 10px rgba(232, 121, 249, 0.7)'
+                        : undefined,
+                }}
+              >
                 {race.name} {cls.name}
               </h3>
             </div>

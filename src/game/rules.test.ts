@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ARMOR_SLOT_COUNT,
   ARMOR_TIER_PRICES,
+  ARMOR_VISUAL_SLOT_INDICES,
   getArmorSlotsKey,
   getClassArmorSpec,
   getEquippedArmorSlots,
+  getExtraSlotBonus,
   getWeaponTierBonus,
 } from './armor';
 import { parseSaveBundle, sanitizeSavedRun, serializeSaveBundle } from './storage';
-import { applyStickDeadzone, readGamepadInput } from './gamepad';
+import { applyStickDeadzone, findNextFocusableIndex, readGamepadInput } from './gamepad';
+import { CLASS_EFFECT_THEMES, getClassEffectTheme, pickThemeParticleColor } from './classEffects';
 import { canPlaySound, getSpellSoundKind, sfx } from './audio';
 import {
   BATTLE_TRACK,
@@ -21,12 +25,18 @@ import {
 } from './music';
 import {
   applyBetaUnlocks,
+  angleToCardinalDir,
   BETA_UNLOCK_ALL,
+  cardinalDirToAngle,
   isBetaUnlockedSave,
   CHEST_KILL_INTERVAL,
   MAX_LEVEL,
   buildArmorSets,
   buildUpgradePool,
+  getAttackPoseFromTimer,
+  getRunFrame,
+  getWeaponMountOffset,
+  vectorToCardinalDir,
   calculateBossHp,
   calculateEnemyHp,
   calculateXpToNext,
@@ -50,6 +60,7 @@ import {
   getEnemyArchetype,
   getEnemyStatMultiplier,
   getEquippedSetCount,
+  getRaceById,
   getRacePassiveMultipliers,
   getRequiredZoneForDungeon,
   getSavedClassLevel,
@@ -97,8 +108,8 @@ import {
 
 test('data completeness matches original Azeroth Survivors counts', () => {
   assert.equal(WOW_CLASSES.length, 13);
-  assert.equal(WOW_RACES.length, 26);
-  assert.equal(WOW_ZONES.length, 24);
+  assert.equal(WOW_RACES.length, 27);
+  assert.equal(WOW_ZONES.length, 23);
   for (const cls of WOW_CLASSES) {
     assert.equal(cls.spells.length, 5, `${cls.name} must have 5 spells`);
   }
@@ -121,9 +132,9 @@ test('all 13 classes have unique valid WoW talent trees', () => {
   for (const cls of WOW_CLASSES) {
     const tree = getClassTalentTree(cls.id);
     if (cls.id === 'demonhunter') {
-      assert.equal(tree.length, 2, 'Demon Hunter has 2 specs');
+      assert.equal(tree.length, 2, 'Demon Fighter has 2 specs');
     } else if (cls.id === 'druid') {
-      assert.equal(tree.length, 4, 'Druid has 4 specs');
+      assert.equal(tree.length, 4, 'Nature Mage has 4 specs');
     } else {
       assert.equal(tree.length, 3, `${cls.name} must have 3 specs`);
     }
@@ -169,6 +180,20 @@ test('race/class compatibility matrix and resolver work accurately', () => {
   assert.equal(canCombo('human', 'evoker'), false);
   assert.equal(canCombo('tauren', 'druid'), true);
   assert.equal(canCombo('human', 'druid'), false);
+
+  // Skyborne Sky Elves: exact 6 classes (Warrior, Hunter, Nature Mage, Mage, Shaman, Rogue)
+  const skyElf = getRaceById('skyelf');
+  assert.equal(skyElf.faction, 'Skyborne');
+  assert.equal(skyElf.name, 'Sky Elf');
+  assert.equal(getRacePassiveMultipliers('skyelf').moveMult, 1.09);
+  const skyAllowed = ['warrior', 'hunter', 'druid', 'mage', 'shaman', 'rogue'];
+  for (const cls of WOW_CLASSES) {
+    assert.equal(
+      canCombo('skyelf', cls.id),
+      skyAllowed.includes(cls.id),
+      `skyelf compatibility mismatch for ${cls.id}`
+    );
+  }
 
   const meta = createDefaultMeta();
   meta.unlockedRaces.push('nightelf');
@@ -254,9 +279,9 @@ test('talents enforce prerequisites, respec, and stack with tier armor sets', ()
 test('progression helpers, enemy archetypes, clock format, and zone unlock work', () => {
   const meta = createDefaultMeta();
   const next = unlockNextZone(meta, 'elwynn');
-  assert.equal(next?.id, 'westfall');
+  assert.equal(next?.id, 'durotar');
   assert.equal(unlockNextZone(meta, 'elwynn'), null, 'already unlocked');
-  assert.equal(unlockNextZone(meta, 'azjkahet'), null, 'last zone');
+  assert.equal(unlockNextZone(meta, 'themaw'), null, 'last zone');
 
   assert.equal(calculateXpToNext(1), 12);
   assert.ok(calculateXpToNext(5) > calculateXpToNext(1));
@@ -300,7 +325,7 @@ test('last-played race, class, and zone persist and resolve safely', () => {
     JSON.stringify({
       lastRaceId: 'dracthyr',
       lastClassId: 'evoker',
-      lastZoneId: 'azjkahet',
+      lastZoneId: 'themaw',
     })
   );
   assert.deepEqual(resolveInitialSelection(locked), {
@@ -345,7 +370,8 @@ test('all 13 classes have unique WoW Tier 1–5 armor + weapons with exact price
       assert.equal(set.tier, tier);
       assert.equal(set.price, expectedPrices[idx], `${cls.name} T${tier} price must be ${expectedPrices[idx]}g`);
       assert.equal(set.price, ARMOR_TIER_PRICES[tier]);
-      assert.equal(set.pieces.length, 5, `${cls.name} T${tier} must have 4 armor + 1 weapon`);
+      assert.equal(set.pieces.length, ARMOR_SLOT_COUNT, `${cls.name} T${tier} must have 14 gear slots + 1 weapon`);
+      assert.equal(new Set(set.pieces).size, ARMOR_SLOT_COUNT, `${cls.name} T${tier} must have unique piece names`);
       assert.ok(set.weaponBonus.length > 0, `${cls.name} T${tier} weapon must advertise stat bonus`);
       assert.ok(!seenSetNames.has(set.name), `duplicate T${tier} set name: ${set.name}`);
       assert.ok(!seenWeapons.has(set.pieces[4]), `duplicate T${tier} weapon: ${set.pieces[4]}`);
@@ -356,54 +382,93 @@ test('all 13 classes have unique WoW Tier 1–5 armor + weapons with exact price
 
   // Legacy & multi-tier slot precedence: highest owned tier overrides lower tiers per slot
   const owned = { paladin_t1: [0, 1, 2, 3, 4], paladin_t2: [0, 2, 4], paladin_t3: [1], paladin_t5: [4] };
-  assert.deepEqual(getEquippedArmorSlots(owned, 'paladin'), [2, 3, 2, 1, 5]);
-  assert.equal(getArmorSlotsKey(getEquippedArmorSlots(owned, 'paladin')), '23215');
-  assert.deepEqual(getEquippedArmorSlots({}, 'warrior'), [0, 0, 0, 0, 0]);
+  assert.deepEqual(
+    getEquippedArmorSlots(owned, 'paladin'),
+    [2, 3, 2, 1, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  );
+  assert.equal(getArmorSlotsKey(getEquippedArmorSlots(owned, 'paladin')), '23215000000');
+  assert.equal(getArmorSlotsKey(getEquippedArmorSlots(owned, 'paladin')).length, ARMOR_VISUAL_SLOT_INDICES.length);
+  assert.deepEqual(getEquippedArmorSlots({}, 'warrior'), Array(ARMOR_SLOT_COUNT).fill(0));
+
+  // Jewelry slots (11..14) do NOT change the visual sprite cache key
+  const ownedWithJewelry = { ...owned, paladin_t4: [11, 12, 13, 14] };
+  assert.equal(
+    getArmorSlotsKey(getEquippedArmorSlots(ownedWithJewelry, 'paladin')),
+    getArmorSlotsKey(getEquippedArmorSlots(owned, 'paladin'))
+  );
 
   // Toggle purchase, unequip, re-equip, swap across tiers, weapon stats & set bonus tracking
   const meta = createDefaultMeta();
-  meta.gold = 5000;
+  meta.gold = 6000;
 
   // Buy T1 helm (slot 0) alone -> no set bonus, no weapon bonus
   assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 0, 300), 'bought');
-  assert.equal(meta.gold, 4700);
-  assert.deepEqual(getEquippedArmorSlots(meta.ownedPieces, 'paladin', meta.equippedPieces), [1, 0, 0, 0, 0]);
+  assert.equal(meta.gold, 5700);
+  assert.deepEqual(
+    getEquippedArmorSlots(meta.ownedPieces, 'paladin', meta.equippedPieces),
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  );
   const helmOnly = computeMetaBonuses(meta, 'paladin');
   assert.equal(helmOnly.dmg, 0);
   assert.equal(helmOnly.cd, 0);
 
   // Click same piece again -> unequip without spending gold
   assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 0, 300), 'unequipped');
-  assert.equal(meta.gold, 4700);
-  assert.deepEqual(getEquippedArmorSlots(meta.ownedPieces, 'paladin', meta.equippedPieces), [0, 0, 0, 0, 0]);
+  assert.equal(meta.gold, 5700);
+  assert.deepEqual(
+    getEquippedArmorSlots(meta.ownedPieces, 'paladin', meta.equippedPieces),
+    Array(ARMOR_SLOT_COUNT).fill(0)
+  );
 
   // Buy T1 weapon (slot 4) alone -> immediate weapon stat increase even with 1 piece worn
   assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 4, 300), 'bought');
-  assert.equal(meta.gold, 4400);
+  assert.equal(meta.gold, 5400);
   const t1WeaponOnly = computeMetaBonuses(meta, 'paladin');
   const expectedT1Wep = getWeaponTierBonus(1)!;
   assert.ok(Math.abs(t1WeaponOnly.dmg - expectedT1Wep.dmg) < 1e-6);
   assert.ok(Math.abs(t1WeaponOnly.cd - expectedT1Wep.cd) < 1e-6);
 
-  // Re-equip T1 helm -> 2 worn pieces trigger T1(2) bonus + T1 weapon bonus
+  // Re-equip T1 helm + buy T1 shoulders -> 2 set pieces trigger T1(2) bonus + T1 weapon bonus
   assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 0, 300), 'equipped');
+  assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 1, 300), 'bought');
+  assert.equal(meta.gold, 5100);
   assert.equal(getEquippedSetCount(meta, 'paladin', 1), 2);
   const bonusWith2 = computeMetaBonuses(meta, 'paladin');
   assert.ok(Math.abs(bonusWith2.dmg - (0.12 + expectedT1Wep.dmg)) < 1e-6);
   assert.equal(bonusWith2.hp, 25);
 
-  // Unequip T1 weapon -> worn count drops to 1 and both T1(2) and weapon bonus are removed
+  // Unequip T1 weapon -> worn set count stays 2, weapon bonus removed
   assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 4, 300), 'unequipped');
-  assert.equal(getEquippedSetCount(meta, 'paladin', 1), 1);
-  const bonusWith1 = computeMetaBonuses(meta, 'paladin');
-  assert.equal(bonusWith1.dmg, 0);
-  assert.equal(bonusWith1.hp, 0);
-  assert.equal(bonusWith1.cd, 0);
+  assert.equal(getEquippedSetCount(meta, 'paladin', 1), 2);
+  const bonusNoWep = computeMetaBonuses(meta, 'paladin');
+  assert.ok(Math.abs(bonusNoWep.dmg - 0.12) < 1e-6);
+  assert.equal(bonusNoWep.hp, 25);
+  assert.equal(bonusNoWep.cd, 0);
+
+  // Buy T1 Cloak (slot 6) & Ring 1 (slot 11) -> verifies extra slot direct stat bonuses
+  assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 6, 300), 'bought');
+  assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 11, 300), 'bought');
+  assert.equal(meta.gold, 4500);
+  assert.equal(getEquippedSetCount(meta, 'paladin', 1), 3); // Head + Shoulders + Cloak (Ring excluded from set count)
+  const withExtras = computeMetaBonuses(meta, 'paladin');
+  const cloakBonus = getExtraSlotBonus(6, 1)!;
+  const ring1Bonus = getExtraSlotBonus(11, 1)!;
+  assert.equal(withExtras.armor, cloakBonus.armor);
+  assert.ok(Math.abs(withExtras.spd - cloakBonus.spd!) < 1e-6);
+  assert.ok(Math.abs(withExtras.dmg - (0.12 + ring1Bonus.dmg!)) < 1e-6);
+
+  // Unequip extra pieces to keep subsequent T5 weapon check crisp
+  assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 1, 300), 'unequipped');
+  assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 6, 300), 'unequipped');
+  assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 11, 300), 'unequipped');
 
   // Buy T5 weapon (slot 4) -> costs 1500g, grants immediate T5 weapon bonus (dmg/cd/area/leech)
   assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 5, 4, 1500), 'bought');
-  assert.equal(meta.gold, 2900);
-  assert.deepEqual(getEquippedArmorSlots(meta.ownedPieces, 'paladin', meta.equippedPieces), [1, 0, 0, 0, 5]);
+  assert.equal(meta.gold, 3000);
+  assert.deepEqual(
+    getEquippedArmorSlots(meta.ownedPieces, 'paladin', meta.equippedPieces),
+    [1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  );
   const t5WepBonus = computeMetaBonuses(meta, 'paladin');
   const expectedT5Wep = getWeaponTierBonus(5)!;
   assert.ok(Math.abs(t5WepBonus.dmg - expectedT5Wep.dmg) < 1e-6);
@@ -413,18 +478,21 @@ test('all 13 classes have unique WoW Tier 1–5 armor + weapons with exact price
 
   // Clicking owned T1 weapon swaps slot 4 back to tier 1
   assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 1, 4, 300), 'equipped');
-  assert.deepEqual(getEquippedArmorSlots(meta.ownedPieces, 'paladin', meta.equippedPieces), [1, 0, 0, 0, 1]);
+  assert.deepEqual(
+    getEquippedArmorSlots(meta.ownedPieces, 'paladin', meta.equippedPieces),
+    [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  );
 
-  // Buy full 4pc T3 set -> verifies T3(2) & T3(4) bonuses stack cleanly with T1 weapon
+  // Buy full 3pc T3 set -> verifies gold accounting and insufficient gold guard
   assert.equal(purchaseArmorPiece(meta, 'paladin_t3', 0, 900), true);
   assert.equal(purchaseArmorPiece(meta, 'paladin_t3', 1, 900), true);
   assert.equal(purchaseArmorPiece(meta, 'paladin_t3', 2, 900), true);
-  assert.equal(meta.gold, 200);
+  assert.equal(meta.gold, 300);
   assert.equal(purchaseArmorPiece(meta, 'paladin_t3', 3, 900), false, 'insufficient gold for 4th T3 piece');
 
   // Verify exact insufficient gold check on unowned T2 helm (600g)
   assert.equal(toggleOrPurchaseArmorPiece(meta, 'paladin', 2, 0, 600), 'insufficient_gold');
-  assert.equal(meta.gold, 200);
+  assert.equal(meta.gold, 300);
 
   // Verify weapon bonus strictly escalates from T1 to T5
   for (let t = 1; t < 5; t++) {
@@ -443,7 +511,7 @@ test('completing a zone saves level, skills, passive upgrades, and lifetime clas
   assert.deepEqual(getSavedClassSpells(meta, 'warrior'), { war_slam: 1 });
   assert.deepEqual(getSavedClassUpgrades(meta, 'warrior'), {});
 
-  // Complete Elwynn Forest with learned skills and upgrades (including one-shot core_heal)
+  // Complete Forest of Elvym with learned skills and upgrades (including one-shot core_heal)
   saveClassBuildOnClear(
     meta,
     'warrior',
@@ -718,7 +786,7 @@ test('computeClassStatBreakdown matches effective stats and separates gear, tale
   assert.ok(Math.abs(breakdown.upgrades.armor - UPGRADE_VALUES.armor * 2) < 1e-6);
 });
 
-test('gamepad helper applies deadzones, left-stick movement, D-pad fallback, and right-stick aiming', () => {
+test('gamepad helper applies deadzones, left-stick movement, D-pad fallback, buttons, triggers, and 2D focus navigation', () => {
   const dead = applyStickDeadzone(0.05, -0.04, 0.18);
   assert.deepEqual(dead, { x: 0, y: 0, mag: 0 });
 
@@ -727,22 +795,52 @@ test('gamepad helper applies deadzones, left-stick movement, D-pad fallback, and
   assert.ok(Math.abs(fullRight.mag - 1) < 1e-6);
 
   const gp = readGamepadInput({
-    axes: [0.5, 0, 0, -1],
-    buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === 0 || i === 9 })),
+    axes: [0.85, 0, 0, -1],
+    buttons: Array.from({ length: 16 }, (_, i) => ({
+      pressed: i === 0 || i === 2 || i === 3 || i === 4 || i === 5 || i === 8 || i === 9,
+      value: i === 6 ? 0.9 : i === 7 ? 0.2 : 0,
+    })),
   });
   assert.ok(gp.moveX > 0 && gp.moveX < 1, 'left stick scaled smoothly');
   assert.equal(gp.aimActive, true, 'right stick activates aim');
   assert.ok(Math.abs(gp.aimAngle - -Math.PI / 2) < 1e-6, 'right stick up aims straight up');
   assert.equal(gp.confirmPressed, true);
+  assert.equal(gp.xPressed, true);
+  assert.equal(gp.yPressed, true);
+  assert.equal(gp.lbPressed, true);
+  assert.equal(gp.rbPressed, true);
+  assert.equal(gp.selectPressed, true);
   assert.equal(gp.startPressed, true);
+  assert.equal(gp.ltPressed, true, 'analog left trigger > 0.5 counts as pressed');
+  assert.equal(gp.rtPressed, false, 'analog right trigger <= 0.5 counts as released');
+  assert.equal(gp.navRightPressed, true, 'strong left stick right sets navRightPressed');
+  assert.equal(gp.navLeftPressed, false);
 
   const dpad = readGamepadInput({
     axes: [0, 0, 0, 0],
-    buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === 14 })),
+    buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === 14 || i === 12 })),
   });
-  assert.equal(dpad.moveX, -1);
+  assert.ok(Math.abs(dpad.moveX - -Math.SQRT1_2) < 1e-6, 'diagonal D-pad moveX normalized');
+  assert.ok(Math.abs(dpad.moveY - -Math.SQRT1_2) < 1e-6, 'diagonal D-pad moveY normalized');
   assert.equal(dpad.leftPressed, true);
+  assert.equal(dpad.upPressed, true);
+  assert.equal(dpad.navLeftPressed, true);
+  assert.equal(dpad.navUpPressed, true);
   assert.equal(dpad.aimActive, false);
+
+  // 2x2 grid spatial focus navigation
+  const grid = [
+    { left: 0, top: 0, right: 100, bottom: 50, width: 100, height: 50 }, // 0: top-left
+    { left: 120, top: 0, right: 220, bottom: 50, width: 100, height: 50 }, // 1: top-right
+    { left: 0, top: 70, right: 100, bottom: 120, width: 100, height: 50 }, // 2: bottom-left
+    { left: 120, top: 70, right: 220, bottom: 120, width: 100, height: 50 }, // 3: bottom-right
+  ];
+  assert.equal(findNextFocusableIndex(grid, 0, 'right'), 1);
+  assert.equal(findNextFocusableIndex(grid, 0, 'down'), 2);
+  assert.equal(findNextFocusableIndex(grid, 3, 'left'), 2);
+  assert.equal(findNextFocusableIndex(grid, 3, 'up'), 1);
+  assert.equal(findNextFocusableIndex(grid, 0, 'left'), 0, 'edge clamps to current index');
+  assert.equal(findNextFocusableIndex([], 0, 'down'), -1, 'empty list returns -1');
 });
 
 test('60% reduced upgrade cards, whole-number damage rounding, and crit rolling work accurately', () => {
@@ -1097,37 +1195,36 @@ test('zone entry countdown helpers and boosted attack/countdown SFX behave safel
   });
 });
 
-test('all 24 dungeons map 1-to-1 to zones and unlock strictly on linked zone completion', () => {
-  assert.equal(WOW_DUNGEONS.length, 24);
-  assert.equal(new Set(WOW_DUNGEONS.map((d) => d.id)).size, 24);
-  assert.equal(new Set(WOW_DUNGEONS.map((d) => d.name)).size, 24);
-  assert.equal(new Set(WOW_DUNGEONS.map((d) => d.requiredZoneId)).size, 24);
+test('all 23 dungeons map 1-to-1 to zones and unlock strictly on linked zone completion', () => {
+  assert.equal(WOW_DUNGEONS.length, 23);
+  assert.equal(new Set(WOW_DUNGEONS.map((d) => d.id)).size, 23);
+  assert.equal(new Set(WOW_DUNGEONS.map((d) => d.name)).size, 23);
+  assert.equal(new Set(WOW_DUNGEONS.map((d) => d.requiredZoneId)).size, 23);
 
   const expectedPairs: [string, string][] = [
-    ['Elwynn Forest', 'Fargodeep Mine'],
-    ['Westfall', 'The Deadmines'],
-    ['Duskwood', 'Twilight Grove'],
-    ['Stranglethorn Vale', "Zul'Gurub"],
-    ['Searing Gorge', 'Blackrock Depths'],
-    ['Durotar', 'Ragefire Chasm'],
-    ['The Barrens', 'Wailing Caverns'],
-    ['Ashenvale', 'Blackfathom Deeps'],
-    ['Tanaris', "Zul'Farrak"],
-    ['Silithus', "Ahn'Qiraj"],
-    ['Hellfire Peninsula', 'Hellfire Ramparts'],
-    ['Zangarmarsh', 'The Slave Pens'],
-    ['Nagrand', 'Auchindoun'],
-    ['Borean Tundra', 'The Nexus'],
-    ['Icecrown', 'Pit of Saron'],
-    ['Deepholm', 'The Stonecore'],
-    ['Jade Forest', 'Temple of the Jade Serpent'],
-    ['Kun-Lai Summit', 'Shado-Pan Monastery'],
-    ['Frostfire Ridge', 'Bloodmaul Slag Mines'],
-    ['Suramar', 'Court of Stars'],
-    ['Zuldazar', "Atal'Dazar"],
-    ['Tiragarde Sound', 'Freehold'],
-    ["Ohn’ahran Plains", 'The Nokhud Offensive'],
-    ['Isle of Dorn', 'Cinderbrew Meadery'],
+    ['Forest of Elvym', 'Mines of Fargodepths'],
+    ["Tar'Duro", 'Chasm of Fire'],
+    ['EastFall', 'The Deepmines'],
+    ['The Desolate Barrens', 'Screaming Caverns'],
+    ['Wood of Dusk', 'Grove of Twilight'],
+    ['Vale of Ashen', 'Whitefathom Depths'],
+    ["Vale of Choking'Thorns", "Gurub'Zool"],
+    ['Burning Gorge', 'The Hold of Blackrocks'],
+    ["Ris'Tana", "Farak'Zool"],
+    ['Salathos', "Quiraj'Ahnn"],
+    ['The Maelstrom Depths', 'The Center of Stone'],
+    ['Crown of Ice', 'Pit of Ice'],
+    ['Green Gem Forest', 'Temple of the Gem Dragon'],
+    ["Summit of Lai 'Kun", 'Monastery of Shadow'],
+    ["Amar'Sur", 'Court of Burning Suns'],
+    ["Dazar'Zula", 'Queens Rest'],
+    ["Dan'Gul's Portal", 'Tower of Hellfire'],
+    ["Bos'Orii", "Vesh'Tazah"],
+    ["Bastion's Keep", 'Ascending Spire'],
+    ["Draxx'mal", 'Arena of Plague'],
+    ['Wealding Arden', 'Da Other Realm'],
+    ["Vampire's Lair", 'TransylNathria'],
+    ['The Mavv', 'Tower of the Punished'],
   ];
 
   expectedPairs.forEach(([zoneName, dungeonName], i) => {
@@ -1149,7 +1246,7 @@ test('all 24 dungeons map 1-to-1 to zones and unlock strictly on linked zone com
   const meta = createDefaultMeta();
   assert.equal(WOW_DUNGEONS.some((d) => isZoneUnlocked(meta, d.id)), false);
 
-  // Defeat in Elwynn does NOT unlock Fargodeep Mine
+  // Defeat in Forest of Elvym does NOT unlock Mines of Fargodepths
   commitRunRewardsToMeta(meta, {
     classId: 'warrior',
     zoneId: 'elwynn',
@@ -1163,7 +1260,7 @@ test('all 24 dungeons map 1-to-1 to zones and unlock strictly on linked zone com
   });
   assert.equal(isZoneUnlocked(meta, 'dungeon_fargodeep'), false);
 
-  // Clearing Elwynn unlocks Fargodeep Mine AND Westfall, NOT The Deadmines
+  // Clearing Forest of Elvym unlocks Mines of Fargodepths AND Tar'Duro, NOT Chasm of Fire
   commitRunRewardsToMeta(meta, {
     classId: 'warrior',
     zoneId: 'elwynn',
@@ -1177,10 +1274,10 @@ test('all 24 dungeons map 1-to-1 to zones and unlock strictly on linked zone com
   });
   assert.equal(isZoneCleared(meta, 'elwynn'), true);
   assert.equal(isZoneUnlocked(meta, 'dungeon_fargodeep'), true);
-  assert.equal(isZoneUnlocked(meta, 'westfall'), true);
-  assert.equal(isZoneUnlocked(meta, 'dungeon_deadmines'), false);
+  assert.equal(isZoneUnlocked(meta, 'durotar'), true);
+  assert.equal(isZoneUnlocked(meta, 'dungeon_ragefire'), false);
 
-  // Clearing Fargodeep Mine does NOT unlock Duskwood or The Deadmines
+  // Clearing Mines of Fargodepths does NOT unlock EastFall or Chasm of Fire
   const dRes = commitRunRewardsToMeta(meta, {
     classId: 'warrior',
     zoneId: 'dungeon_fargodeep',
@@ -1194,15 +1291,15 @@ test('all 24 dungeons map 1-to-1 to zones and unlock strictly on linked zone com
   });
   assert.equal(dRes.zoneUnlockedNext, false);
   assert.equal(isZoneCleared(meta, 'dungeon_fargodeep'), true);
-  assert.equal(isZoneUnlocked(meta, 'duskwood'), false);
-  assert.equal(isZoneUnlocked(meta, 'dungeon_deadmines'), false);
+  assert.equal(isZoneUnlocked(meta, 'westfall'), false);
+  assert.equal(isZoneUnlocked(meta, 'dungeon_ragefire'), false);
 
-  // Final zone Isle of Dorn unlocks Cinderbrew Meadery
-  meta.unlockedZones.push('azjkahet');
-  assert.equal(isZoneUnlocked(meta, 'dungeon_cinderbrew'), false);
+  // Final zone The Mavv unlocks Tower of the Punished
+  meta.unlockedZones.push('themaw');
+  assert.equal(isZoneUnlocked(meta, 'dungeon_torghast'), false);
   commitRunRewardsToMeta(meta, {
     classId: 'warrior',
-    zoneId: 'azjkahet',
+    zoneId: 'themaw',
     victory: true,
     level: 20,
     kills: 500,
@@ -1211,15 +1308,15 @@ test('all 24 dungeons map 1-to-1 to zones and unlock strictly on linked zone com
     spellLevels: { war_slam: 4 },
     upgradeStacks: {},
   });
-  assert.equal(isZoneUnlocked(meta, 'dungeon_cinderbrew'), true);
+  assert.equal(isZoneUnlocked(meta, 'dungeon_torghast'), true);
 
-  // Backward compatibility: pre-patch save without clearedZones derives cleared Elwynn from unlocked Westfall
+  // Backward compatibility: pre-patch save without clearedZones derives cleared Forest of Elvym from unlocked Tar'Duro
   const prePatch = loadMetaFromRaw(
-    JSON.stringify({ unlockedZones: ['elwynn', 'westfall'] })
+    JSON.stringify({ unlockedZones: ['elwynn', 'durotar'] })
   );
   assert.equal(isZoneCleared(prePatch, 'elwynn'), true);
   assert.equal(isZoneUnlocked(prePatch, 'dungeon_fargodeep'), true);
-  assert.equal(isZoneUnlocked(prePatch, 'dungeon_deadmines'), false);
+  assert.equal(isZoneUnlocked(prePatch, 'dungeon_ragefire'), false);
 
   // Saved run snapshot accepts dungeon IDs cleanly
   const dungeonSave = sanitizeSavedRun({
@@ -1453,13 +1550,107 @@ test('BETA unlock helper is disabled by default and detects beta-unlocked saves 
   for (const c of WOW_CLASSES) {
     assert.ok(unlocked.classSavedLevels[c.id] >= 1);
     for (let t = 1; t <= 5; t++) {
-      assert.deepEqual(unlocked.ownedPieces[`${c.id}_t${t}`], [0, 1, 2, 3, 4]);
+      assert.deepEqual(
+        unlocked.ownedPieces[`${c.id}_t${t}`],
+        Array.from({ length: ARMOR_SLOT_COUNT }, (_, i) => i)
+      );
     }
   }
 });
 
+test('4-direction cardinal facing helpers map angles, hysteresis, run frames, and weapon mounts cleanly', () => {
+  assert.equal(angleToCardinalDir(0), 'right');
+  assert.equal(angleToCardinalDir(Math.PI * 0.5), 'down');
+  assert.equal(angleToCardinalDir(Math.PI), 'left');
+  assert.equal(angleToCardinalDir(-Math.PI * 0.5), 'up');
 
+  // Hysteresis prevents diagonal jitter when moving slightly across 45 degrees
+  assert.equal(angleToCardinalDir(Math.PI * 0.25 + 0.05, 'right'), 'right');
+  assert.equal(angleToCardinalDir(Math.PI * 0.25 + 0.05, 'down'), 'down');
+  assert.equal(vectorToCardinalDir(0, 0, 'up'), 'up');
+  assert.equal(vectorToCardinalDir(-1, 0, 'down'), 'left');
+  assert.equal(vectorToCardinalDir(0, -1, 'right'), 'up');
 
+  assert.equal(cardinalDirToAngle('right'), 0);
+  assert.equal(cardinalDirToAngle('down'), Math.PI * 0.5);
+  assert.equal(cardinalDirToAngle('left'), Math.PI);
+  assert.equal(cardinalDirToAngle('up'), -Math.PI * 0.5);
 
+  const size = 56;
+  assert.ok(getWeaponMountOffset('right', size).x > 0);
+  assert.ok(getWeaponMountOffset('left', size).x < 0);
+  assert.ok(getWeaponMountOffset('up', size).y < 0);
+  assert.ok(getWeaponMountOffset('down', size).y > 0);
+
+  assert.equal(getRunFrame(100, false), 0);
+  assert.equal(getRunFrame(0, true), 0);
+  assert.equal(getRunFrame(11, true), 1);
+  assert.equal(getRunFrame(22, true), 2);
+  assert.equal(getRunFrame(33, true), 3);
+  assert.equal(getRunFrame(44, true), 0);
+
+  assert.equal(getAttackPoseFromTimer(0, 0.24), 0);
+  assert.equal(getAttackPoseFromTimer(0.22, 0.24), 1);
+  assert.equal(getAttackPoseFromTimer(0.08, 0.24), 2);
+});
+
+test('all 13 classes have unique color identities, motifs, and spell palettes', () => {
+  assert.equal(Object.keys(CLASS_EFFECT_THEMES).length, WOW_CLASSES.length);
+
+  const motifs = new Set<string>();
+  const expectedPrimary: Record<string, string> = {
+    warrior: '#c8a070',      // Light Brown
+    paladin: '#facc15',      // Yellow (Light)
+    hunter: '#22c55e',       // Green
+    rogue: '#b91c1c',        // Blood Red
+    priest: '#f8fafc',       // White
+    deathknight: '#ff1e42',  // Neon Red (+ Frost #38bdf8 & Unholy Green #39ff14)
+    shaman: '#1d4ed8',       // Dark Blue (Electric)
+    mage: '#a855f7',         // Arcane
+    warlock: '#7e22ce',      // Purple
+    monk: '#2dd4bf',         // Aquamarine
+    druid: '#f97316',        // Orange (+ Green #22c55e leaves)
+    demonhunter: '#7c3aed',  // Dark Purple Neon
+    evoker: '#090b10',       // Black Neon (+ Cyan #00f5ff)
+  };
+
+  for (const cls of WOW_CLASSES) {
+    const theme = getClassEffectTheme(cls.id);
+    assert.equal(theme.classId, cls.id, `${cls.name} theme matches id`);
+    assert.equal(theme.primary, expectedPrimary[cls.id], `${cls.name} primary matches requested color`);
+    assert.equal(cls.color, expectedPrimary[cls.id], `${cls.name} WOW_CLASSES color matches theme`);
+    assert.ok(!motifs.has(theme.motif), `${cls.name} motif "${theme.motif}" must be unique`);
+    motifs.add(theme.motif);
+    assert.ok(theme.palette.length >= 4, `${cls.name} palette has rich variety`);
+    assert.ok(theme.palette.includes(pickThemeParticleColor(cls.id, 0)));
+    assert.ok(theme.palette.includes(pickThemeParticleColor(cls.id, 3)));
+  }
+
+  // Verify multi-color signature motifs
+  assert.ok(getClassEffectTheme('deathknight').palette.includes('#38bdf8'), 'Unholy Paladin includes Frost');
+  assert.ok(getClassEffectTheme('deathknight').palette.includes('#ff1e42'), 'Unholy Paladin includes Neon Red');
+  assert.ok(getClassEffectTheme('deathknight').palette.includes('#39ff14'), 'Unholy Paladin includes Unholy Green');
+  assert.ok(getClassEffectTheme('druid').palette.includes('#f97316'), 'Nature Mage includes Orange');
+  assert.ok(getClassEffectTheme('druid').palette.includes('#22c55e'), 'Nature Mage includes Green');
+  assert.ok(getClassEffectTheme('druid').particleGravity > 0, 'Nature Mage leaves fall downward');
+  assert.equal(getClassEffectTheme('shaman').motif, 'electric', 'Shaman uses electric lightning motif');
+  assert.ok(getClassEffectTheme('evoker').palette.includes('#00f5ff'), 'Enoker Magi includes neon rim');
+});
+
+test('no class spell uses teleporting dash movement', () => {
+  const dashSpells = WOW_CLASSES.flatMap((c) =>
+    c.spells.filter((s) => s.kind === 'dash').map((s) => `${c.name}: ${s.name}`)
+  );
+  assert.deepEqual(dashSpells, [], `Expected zero teleporting dash spells, found: ${dashSpells.join(', ')}`);
+
+  const findSpell = (classId: string, spellId: string) =>
+    getClassById(classId).spells.find((s) => s.id === spellId);
+
+  assert.equal(findSpell('monk', 'monk_roll')?.kind, 'proj', 'Chi Torpedo fires a piercing projectile');
+  assert.equal(findSpell('demonhunter', 'dh_felrush')?.kind, 'beam', 'Fel Rush projects a forward wave');
+  assert.equal(findSpell('rogue', 'rog_shadow')?.kind, 'cleave', 'Shadowstrike performs a wide forward slash');
+  assert.equal(findSpell('druid', 'dru_feral')?.kind, 'nova', 'Feral Lunge erupts a leaf shockwave');
+  assert.equal(findSpell('evoker', 'evo_deep')?.kind, 'beam', 'Deep Breath exhales a void breath beam');
+});
 
 

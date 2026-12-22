@@ -1,38 +1,15 @@
 import { useState } from 'react';
+import { BarChart3, Check, Coins, Crown, Home, Lock, Music, Play, RotateCcw, Shield, Skull, Sparkles, Swords, Volume2, X } from 'lucide-react';
+import { TierNumber } from '../game/armor';
 import {
-  BarChart3,
-  Check,
-  Coins,
-  Crown,
-  Home,
-  Lock,
-  Music,
-  Play,
-  RotateCcw,
-  Shield,
-  Skull,
-  Sparkles,
-  Swords,
-  Volume2,
-  X,
-} from 'lucide-react';
-import {
-  EquippedArmorSlots,
-  getEquippedArmorSlots,
-  getWeaponTierBonus,
-  SlotTier,
-  TierNumber,
-} from '../game/armor';
-import {
-  buildArmorSets,
   getClassById,
   getRaceById,
   getSavedClassLevel,
 } from '../game/rules';
 import { getUpgradeIconDataUrl } from '../game/sprites';
 import { HudSnapshot, MetaState, UpgradeChoice } from '../game/types';
+import { ArmouryPanel } from './ArmouryPanel';
 import { ClassStatsPanel } from './ClassStatsPanel';
-import { SpriteCanvas } from './SpriteCanvas';
 import { TalentTreePanel } from './TalentTreePanel';
 
 interface LevelUpModalProps {
@@ -128,15 +105,6 @@ interface CharacterModalProps {
   onClose: () => void;
 }
 
-const TIER_TEXT_COLORS: Record<SlotTier, string> = {
-  0: 'text-slate-600',
-  1: 'text-emerald-300',
-  2: 'text-[#f5d07a]',
-  3: 'text-sky-300',
-  4: 'text-purple-300',
-  5: 'text-rose-300',
-};
-
 export function CharacterModal({
   meta,
   raceId,
@@ -152,21 +120,17 @@ export function CharacterModal({
   onClose,
 }: CharacterModalProps) {
   const [tab, setTab] = useState<'stats' | 'talents' | 'gear'>(initialTab);
-  const [armorPreview, setArmorPreview] = useState<'equipped' | TierNumber>('equipped');
   const cls = getClassById(classId);
   const race = getRaceById(raceId);
-  const sets = buildArmorSets(cls.id);
-  const equippedSlots = getEquippedArmorSlots(meta.ownedPieces, cls.id, meta.equippedPieces);
-  const previewSlots: EquippedArmorSlots =
-    armorPreview === 'equipped'
-      ? equippedSlots
-      : [armorPreview, armorPreview, armorPreview, armorPreview, armorPreview];
-  const equippedWeaponBonus = getWeaponTierBonus(equippedSlots[4]);
-  const slotLabels = ['Helm', 'Shoulders', 'Chest', 'Legs', 'Weapon'];
+  const isGearTab = tab === 'gear';
 
   return (
-    <div className="fixed inset-0 z-40 bg-black/84 flex items-center justify-center p-2.5 sm:p-5 anim-fade">
-      <div className="obsidian-modal rounded-2xl max-w-5xl w-full max-h-[90vh] flex flex-col overflow-hidden anim-modal">
+    <div className="fixed inset-0 z-40 bg-black/84 flex items-center justify-center p-2.5 sm:p-4 anim-fade">
+      <div
+        className={`obsidian-modal rounded-2xl w-full flex flex-col overflow-hidden anim-modal transition-[max-width] duration-200 ${
+          isGearTab ? 'max-w-[1260px] h-[90vh]' : 'max-w-5xl max-h-[90vh]'
+        }`}
+      >
         {/* Header */}
         <div className="flex items-start sm:items-center justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.08]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
@@ -285,12 +249,18 @@ export function CharacterModal({
             }`}
           >
             <Shield className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Tier Armor Sets</span>
+            <span>Armoury</span>
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 overflow-y-auto flex-1 space-y-3 dark-scroll">
+        <div
+          className={
+            isGearTab
+              ? 'flex-1 min-h-0 overflow-hidden mt-3 border-t border-white/[0.08]'
+              : 'p-5 overflow-y-auto flex-1 space-y-3 dark-scroll'
+          }
+        >
           {tab === 'stats' ? (
             <ClassStatsPanel
               meta={meta}
@@ -311,177 +281,12 @@ export function CharacterModal({
               onResetTalents={onResetTalents}
             />
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-4 items-start">
-              {/* Live Dressing Room Preview */}
-              <div className="obsidian-sub rounded-xl p-4 flex flex-col items-center text-center lg:sticky lg:top-0">
-                <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
-                  {armorPreview === 'equipped'
-                    ? 'Currently Equipped'
-                    : `Tier ${armorPreview} Preview`}
-                </div>
-                <div
-                  className="relative w-36 h-36 rounded-xl mt-2.5 flex items-end justify-center overflow-hidden border border-white/[0.06]"
-                  style={{
-                    background: `radial-gradient(circle at 50% 62%, ${cls.color}24 0%, #090d16 74%)`,
-                  }}
-                >
-                  <div className="anim-hero-float">
-                    <SpriteCanvas
-                      raceId={race.id}
-                      classId={cls.id}
-                      size={136}
-                      scale={race.scale}
-                      alignBottom
-                      ownedPieces={meta.ownedPieces}
-                      equippedPieces={meta.equippedPieces}
-                      previewSlots={previewSlots}
-                    />
-                  </div>
-                </div>
-                <div className="text-sm font-bold text-slate-100 mt-2.5">
-                  {race.name} {cls.name}
-                </div>
-                <div className="grid grid-cols-3 gap-1 w-full mt-3">
-                  {(
-                    [
-                      ['equipped', 'Worn'],
-                      [1, 'T1'],
-                      [2, 'T2'],
-                      [3, 'T3'],
-                      [4, 'T4'],
-                      [5, 'T5'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={String(key)}
-                      type="button"
-                      onClick={() => setArmorPreview(key)}
-                      className={`rounded-md py-1.5 text-[11px] font-semibold border transition-colors cursor-pointer ${
-                        armorPreview === key
-                          ? 'bg-[#e2b14e]/20 border-[#e2b14e] text-[#f5d07a]'
-                          : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 w-full mt-3 text-[10px]">
-                  {slotLabels.map((lbl, i) => (
-                    <div
-                      key={lbl}
-                      className={`rounded px-2 py-1 bg-black/30 border border-white/[0.06] flex items-center justify-between ${
-                        i === 4 ? 'col-span-2' : ''
-                      }`}
-                    >
-                      <span className="text-slate-400">{lbl}</span>
-                      <span className={`font-mono-num font-bold ${TIER_TEXT_COLORS[equippedSlots[i]]}`}>
-                        {equippedSlots[i] > 0 ? `T${equippedSlots[i]}` : '—'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                {equippedWeaponBonus && (
-                  <div className="w-full mt-2 rounded-lg px-2 py-1.5 bg-amber-500/10 border border-[#e2b14e]/35 text-[10px] text-amber-200 leading-snug">
-                    <div className="font-semibold text-[#f5d07a]">Weapon Stat Bonus</div>
-                    <div className="font-mono-num mt-0.5">{equippedWeaponBonus.label}</div>
-                  </div>
-                )}
-              </div>
-
-              {/* Tier 1–5 Set Cards */}
-              <div className="space-y-4">
-                {sets.map((set) => {
-                  const owned = meta.ownedPieces[set.id] || [];
-                  const wornCount = equippedSlots.filter((t) => t === set.tier).length;
-                  return (
-                    <div key={set.id} className="obsidian-sub rounded-xl p-4 space-y-3" data-tier-set={set.tier}>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="text-sm font-bold text-[#f5d07a] flex flex-wrap items-center gap-2">
-                            <span>{set.name}</span>
-                            <span className="font-mono-num text-[11px] text-slate-400 font-normal">
-                              Tier {set.tier} · {owned.length}/5 owned · {wornCount} worn · {set.price}g/piece
-                            </span>
-                          </div>
-                          <div className="text-xs text-emerald-300/95 mt-0.5">
-                            (2) {set.b2} · (4) {set.b4}
-                          </div>
-                          <div className="text-[11px] text-amber-200/90 mt-0.5">
-                            Weapon: {set.weaponBonus}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setArmorPreview(set.tier)}
-                          className="ghost-action rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
-                        >
-                          Preview Full Set
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
-                        {set.pieces.map((pName, idx) => {
-                          const has = owned.includes(idx);
-                          const worn = equippedSlots[idx] === set.tier;
-                          const isWeapon = idx === 4;
-                          return (
-                            <button
-                              key={pName}
-                              type="button"
-                              data-armor-piece={`${set.id}_${idx}`}
-                              data-armor-worn={worn ? 'true' : 'false'}
-                              onClick={() => {
-                                onBuyArmor(set.tier, idx, set.price);
-                                setArmorPreview('equipped');
-                              }}
-                              className={`rounded-lg p-2.5 border text-left transition-all duration-150 cursor-pointer flex flex-col justify-between ${
-                                worn
-                                  ? 'bg-emerald-500/12 border-emerald-400/55 text-emerald-200 hover:border-emerald-300'
-                                  : has
-                                    ? 'bg-amber-500/8 border-[#e2b14e]/35 text-slate-200 hover:border-[#e2b14e]'
-                                    : 'bg-black/30 border-white/[0.09] text-slate-200 hover:border-[#e2b14e]'
-                              }`}
-                            >
-                              <div>
-                                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-                                  {slotLabels[idx]}
-                                </div>
-                                <div className="text-[11.5px] font-semibold flex items-start gap-1.5 mt-0.5 leading-tight">
-                                  {worn ? (
-                                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-                                  ) : isWeapon ? (
-                                    <Swords className="w-3.5 h-3.5 text-[#e2b14e] shrink-0 mt-0.5" aria-hidden="true" />
-                                  ) : (
-                                    <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
-                                  )}
-                                  <span>{pName}</span>
-                                </div>
-                                {isWeapon && (
-                                  <div className="text-[10px] font-mono-num text-amber-200/90 mt-1.5 leading-tight">
-                                    {set.weaponBonus}
-                                  </div>
-                                )}
-                              </div>
-                              <div
-                                className={`text-[10.5px] font-mono-num mt-2 ${
-                                  worn
-                                    ? 'text-emerald-300'
-                                    : has
-                                      ? 'text-amber-300/90'
-                                      : 'text-[#f5d07a]'
-                                }`}
-                              >
-                                {worn ? 'Equipped' : has ? 'Put On' : `Buy ${set.price}g`}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            <ArmouryPanel
+              meta={meta}
+              raceId={race.id}
+              classId={cls.id}
+              onBuyArmor={onBuyArmor}
+            />
           )}
         </div>
       </div>

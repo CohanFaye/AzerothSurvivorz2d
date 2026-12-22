@@ -1,5 +1,9 @@
 export type SpellKind = 'cleave' | 'dash' | 'nova' | 'aoe' | 'beam' | 'proj';
 
+export type CardinalDir = 'down' | 'up' | 'left' | 'right';
+
+export type SpriteAnimFrame = 0 | 1 | 2 | 3;
+
 export interface SpellDef {
   id: string;
   name: string;
@@ -33,7 +37,7 @@ export interface ClassDef {
   spells: SpellDef[];
 }
 
-export type Faction = 'Alliance' | 'Horde' | 'Neutral';
+export type Faction = 'Alliance' | 'Horde' | 'Neutral' | 'Skyborne';
 
 export interface RaceDef {
   id: string;
@@ -55,6 +59,7 @@ export interface RaceDef {
   bone?: boolean;
   antlers?: boolean;
   wings?: boolean;
+  wingStyle?: 'feathered';
   quills?: boolean;
 }
 

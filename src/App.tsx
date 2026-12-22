@@ -18,7 +18,12 @@ import {
 import { StartScreen } from './components/StartScreen';
 import { LoadingScreen } from './components/LoadingScreen';
 import { WebsiteHome } from './components/WebsiteHome';
-import { getEquippedArmorSlots } from './game/armor';
+import {
+  ARMOR_SET_BONUS_SLOTS,
+  ARMOR_SLOT_LABEL_BY_INDEX,
+  getEquippedArmorSlots,
+  getExtraSlotBonus,
+} from './game/armor';
 import { sfx } from './game/audio';
 import { AzerothEngine, loadSavedMeta, persistMeta } from './game/engine';
 import {
@@ -54,6 +59,7 @@ import {
 } from './game/storage';
 import { TierNumber } from './game/armor';
 import { DungeonDifficulty, HudSnapshot, MetaState, ToastMessage } from './game/types';
+import { useGamepadUI } from './game/useGamepadUI';
 
 type EntryPhase = 'website' | 'loading' | 'game';
 
@@ -783,22 +789,26 @@ export default function App() {
     }
     const sets = buildArmorSets(selectedClassId);
     const set = sets.find((s) => s.tier === confirmState.tier) || sets[0];
-    const slotLabels = ['Helm', 'Shoulders', 'Chest', 'Legs', 'Weapon'];
-    const slotName = slotLabels[confirmState.pieceIndex] || 'Gear';
+    const slotName = ARMOR_SLOT_LABEL_BY_INDEX[confirmState.pieceIndex] || 'Gear';
     const pieceName = set.pieces[confirmState.pieceIndex] || `${set.name} ${slotName}`;
     const isWeapon = confirmState.pieceIndex === 4;
+    const isSetSlot = (ARMOR_SET_BONUS_SLOTS as readonly number[]).includes(confirmState.pieceIndex);
+    const extraBonus = getExtraSlotBonus(confirmState.pieceIndex, set.tier);
     const equippedNow = getEquippedArmorSlots(meta.ownedPieces, selectedClassId, meta.equippedPieces);
     const details: ConfirmModalDetail[] = [
       { label: 'Set', value: `${set.name} (Tier ${set.tier})`, tone: 'sky' },
       { label: 'Slot', value: slotName, tone: 'slate' },
-      isWeapon
-        ? { label: 'Weapon Bonus', value: set.weaponBonus, tone: 'emerald' }
-        : { label: 'Set Bonus (2pc)', value: set.b2, tone: 'emerald' },
     ];
-    if (!isWeapon) {
+    if (isWeapon) {
+      details.push({ label: 'Weapon Bonus', value: set.weaponBonus, tone: 'emerald' });
+    } else if (extraBonus) {
+      details.push({ label: 'Item Bonus', value: extraBonus.label, tone: 'emerald' });
+    }
+    if (isSetSlot) {
+      details.push({ label: 'Set Bonus (2pc)', value: set.b2, tone: 'emerald' });
       details.push({ label: 'Set Bonus (4pc)', value: set.b4, tone: 'emerald' });
-      const curTierCount = equippedNow.filter((t) => t === set.tier).length;
-      details.push({ label: 'Currently Worn', value: `${curTierCount}/4 armor pieces`, tone: 'slate' });
+      const curTierCount = ARMOR_SET_BONUS_SLOTS.filter((i) => equippedNow[i] === set.tier).length;
+      details.push({ label: 'Set Pieces Worn', value: `${curTierCount}/4 for full bonus`, tone: 'slate' });
     }
     details.push({ label: 'Cost', value: `${confirmState.price}g`, tone: 'gold' });
     details.push({ label: 'Gold After', value: `${meta.gold - confirmState.price}g`, tone: 'slate' });
@@ -822,6 +832,60 @@ export default function App() {
   const inRun = hud.screen === 'playing' || hud.screen === 'paused';
   const showLevelUp = inRun && hud.pendingLevelUps > 0 && hud.upgradeChoices.length > 0;
   const showPause = hud.screen === 'paused' && !showLevelUp && !charOpen;
+
+  // Bind controller Y / Select shortcut to open Character Sheet during active play
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setControllerOpenCharHandler(() => {
+      if (showLevelUp || confirmState || charOpen) return;
+      setCharTab('talents');
+      setCharOpen(true);
+      engine.setCharModalOpen(true);
+    });
+    return () => {
+      engine.setControllerOpenCharHandler(null);
+    };
+  }, [engineActive, showLevelUp, confirmState, charOpen]);
+
+  const gpUiEnabled =
+    entryPhase === 'website' ||
+    (entryPhase === 'game' &&
+      (Boolean(confirmState) ||
+        Boolean(dungeonModalZoneId) ||
+        charOpen ||
+        (!showLevelUp && hud.screen !== 'playing')));
+
+  const gpUi = useGamepadUI({
+    enabled: gpUiEnabled,
+    onStart:
+      entryPhase === 'website'
+        ? handlePlayNowFromWebsite
+        : !confirmState && !dungeonModalZoneId && !charOpen && (hud.screen === 'title' || hud.screen === 'gameover')
+          ? () => handleStartRun()
+          : undefined,
+    onBack: confirmState
+      ? () => setConfirmState(null)
+      : dungeonModalZoneId
+        ? () => setDungeonModalZoneId(null)
+        : charOpen
+          ? handleCloseChar
+          : undefined,
+    onY:
+      entryPhase === 'game' && !confirmState && !dungeonModalZoneId && !charOpen && (hud.screen === 'title' || hud.screen === 'paused')
+        ? handleOpenChar
+        : undefined,
+    onX:
+      entryPhase === 'game' && !confirmState && !dungeonModalZoneId && !charOpen
+        ? hud.screen === 'title'
+          ? handleOpenStats
+          : () => engineRef.current?.toggleMute()
+        : undefined,
+    onSelect:
+      entryPhase === 'game' && !confirmState && !dungeonModalZoneId && !charOpen && (hud.screen === 'title' || hud.screen === 'paused')
+        ? handleOpenChar
+        : undefined,
+  });
 
   const toastStyles =
     toast?.tone === 'emerald'
@@ -861,6 +925,7 @@ export default function App() {
           onExportSave={handleExportSave}
           onImportSave={handleImportSave}
           muted={hud.muted}
+          controllerConnected={Boolean(gpUi.connected || hud.gamepadConnected)}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onOpenWebsite={handleOpenWebsite}
           onStart={() => handleStartRun()}

@@ -1,6 +1,7 @@
 import { sfx } from './audio';
 import { WOW_ZONES } from './data';
 import {
+  angleToCardinalDir,
   calculateBossHp,
   calculateEnemyHp,
   calculateXpToNext,
@@ -11,16 +12,19 @@ import {
   computeClassEffectiveStats,
   computeOnScreenChestPosition,
   formatWholeDamage,
+  getAttackPoseFromTimer,
   getClassById,
   getCountdownWholeSecond,
   getDungeonForZone,
   getEnemyArchetype,
   getEnemyStatMultiplier,
   getRaceById,
+  getRunFrame,
   getSavedClassLevel,
   getSavedClassSpells,
   getSavedClassUpgrades,
   getSpellById,
+  getWeaponMountOffset,
   getXpShardKind,
   getXpShardStyle,
   getXpShardValue,
@@ -35,9 +39,20 @@ import {
   resolveDungeonDifficulty,
   rollCrit,
   UPGRADE_VALUES,
+  vectorToCardinalDir,
   ZONE_COUNTDOWN_SEC,
 } from './rules';
 import { readGamepadInput } from './gamepad';
+import {
+  drawThemedParticle,
+  getClassEffectTheme,
+  pickThemeParticleColor,
+  renderAoeEffect,
+  renderBeamEffect,
+  renderCleaveEffect,
+  renderNovaOrDashEffect,
+  renderProjectileEffect,
+} from './classEffects';
 import { getBattleIntensity, resolveMusicTrack } from './music';
 import {
   clearSavedRun,
@@ -55,6 +70,7 @@ export { loadSavedMeta, persistMeta };
 import { getHeroSprite, getNpcSprite } from './sprites';
 import { renderZoneAtmosphere, renderZoneBackdrop } from './terrain';
 import {
+  CardinalDir,
   DungeonDifficulty,
   EnemyArchetype,
   GameScreenState,
@@ -62,6 +78,7 @@ import {
   MetaState,
   SpellBarSlotSnapshot,
   SpellWithClass,
+  SpriteAnimFrame,
   ToastMessage,
   UpgradeChoice,
   XpShardKind,
@@ -92,6 +109,8 @@ interface Enemy {
   koTimer: number;
   koMax: number;
   dead: boolean;
+  dir: CardinalDir;
+  animDist: number;
 }
 
 interface Projectile {
@@ -140,6 +159,8 @@ interface Afterimage {
   x: number;
   y: number;
   facing: number;
+  dir: CardinalDir;
+  frame: SpriteAnimFrame;
   life: number;
   maxLife: number;
   color: string;
@@ -183,6 +204,8 @@ interface Particle {
   color: string;
   drag: number;
   grow: number;
+  themed: boolean;
+  seed: number;
 }
 
 interface RunState {
@@ -208,7 +231,10 @@ interface RunState {
   vx: number;
   vy: number;
   facing: number;
+  dir: CardinalDir;
   aimAngle: number;
+  attackTimer: number;
+  attackDuration: number;
   raceId: string;
   classId: string;
   zoneId: string;
@@ -297,12 +323,16 @@ export class AzerothEngine {
   private gamepadConnected = false;
   private prevGpButtons = {
     start: false,
+    select: false,
     confirm: false,
     back: false,
+    x: false,
+    y: false,
     left: false,
     right: false,
   };
   private focusedUpgradeIndex = 0;
+  private onControllerOpenChar: (() => void) | null = null;
 
   private particles: Particle[];
   private particleCursor = 0;
@@ -344,6 +374,8 @@ export class AzerothEngine {
       color: '#ffffff',
       drag: 0.94,
       grow: 0,
+      themed: false,
+      seed: 0,
     }));
 
     this.handleResize();
@@ -504,6 +536,10 @@ export class AzerothEngine {
     this.syncMusic();
   }
 
+  public setControllerOpenCharHandler(cb: (() => void) | null): void {
+    this.onControllerOpenChar = cb;
+  }
+
   private syncMusic(): void {
     if (!this.musicEnabled) {
       sfx.setMusicTrack('none');
@@ -554,7 +590,8 @@ export class AzerothEngine {
     life: number,
     color: string,
     drag = 0.92,
-    grow = 0
+    grow = 0,
+    themed = false
   ): void {
     const p = this.particles[this.particleCursor];
     this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
@@ -569,6 +606,8 @@ export class AzerothEngine {
     p.color = color;
     p.drag = drag;
     p.grow = grow;
+    p.themed = themed;
+    p.seed = Math.random();
   }
 
   private spawnBurst(x: number, y: number, color: string, count: number, speed = 130, size = 3.5): void {
@@ -584,7 +623,39 @@ export class AzerothEngine {
         0.24 + Math.random() * 0.28,
         color,
         0.9,
-        -1.8
+        -1.8,
+        false
+      );
+    }
+  }
+
+  private spawnThemedBurst(
+    x: number,
+    y: number,
+    classId: string,
+    count: number,
+    speed = 135,
+    size = 4.0,
+    lifeBase = 0.34
+  ): void {
+    const theme = getClassEffectTheme(classId);
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = speed * (0.42 + Math.random() * 0.78);
+      // Falling motifs (leaves) drift slightly higher on spawn before fluttering downward
+      const vyBoost = theme.motif === 'leaves' ? -35 : 0;
+      const life = theme.motif === 'leaves' ? lifeBase + 0.45 + Math.random() * 0.35 : lifeBase + Math.random() * 0.26;
+      this.spawnParticle(
+        x,
+        y,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd + vyBoost,
+        size * (0.72 + Math.random() * 0.62),
+        life,
+        pickThemeParticleColor(classId, i),
+        theme.motif === 'leaves' ? 0.94 : 0.9,
+        theme.motif === 'leaves' ? -0.6 : -1.5,
+        true
       );
     }
   }
@@ -643,7 +714,10 @@ export class AzerothEngine {
       vx: 0,
       vy: 0,
       facing: 1,
+      dir: 'down',
       aimAngle: 0,
+      attackTimer: 0,
+      attackDuration: 0.24,
       raceId: race.id,
       classId: cls.id,
       zoneId: zone.id,
@@ -769,7 +843,10 @@ export class AzerothEngine {
       vx: 0,
       vy: 0,
       facing: snapshot.facing,
+      dir: snapshot.facing < 0 ? 'left' : 'right',
       aimAngle: snapshot.facing >= 0 ? 0 : Math.PI,
+      attackTimer: 0,
+      attackDuration: 0.24,
       raceId: race.id,
       classId: cls.id,
       zoneId: zone.id,
@@ -1051,24 +1128,34 @@ export class AzerothEngine {
       this.gamepadAimAngle = input.aimAngle;
       if (this.run && this.screen === 'playing') {
         this.run.aimAngle = input.aimAngle;
+        this.run.dir = angleToCardinalDir(input.aimAngle, this.run.dir);
         if (Math.abs(input.aimX) > 0.1) {
           this.run.facing = input.aimX >= 0 ? 1 : -1;
         }
       }
     }
 
+    const leftInput = input.navLeftPressed || input.lbPressed;
+    const rightInput = input.navRightPressed || input.rbPressed;
+
     const startEdge = input.startPressed && !this.prevGpButtons.start;
+    const selectEdge = input.selectPressed && !this.prevGpButtons.select;
     const confirmEdge = input.confirmPressed && !this.prevGpButtons.confirm;
     const backEdge = input.backPressed && !this.prevGpButtons.back;
-    const leftEdge = input.leftPressed && !this.prevGpButtons.left;
-    const rightEdge = input.rightPressed && !this.prevGpButtons.right;
+    const xEdge = input.xPressed && !this.prevGpButtons.x;
+    const yEdge = input.yPressed && !this.prevGpButtons.y;
+    const leftEdge = leftInput && !this.prevGpButtons.left;
+    const rightEdge = rightInput && !this.prevGpButtons.right;
 
     this.prevGpButtons = {
       start: input.startPressed,
+      select: input.selectPressed,
       confirm: input.confirmPressed,
       back: input.backPressed,
-      left: input.leftPressed,
-      right: input.rightPressed,
+      x: input.xPressed,
+      y: input.yPressed,
+      left: leftInput,
+      right: rightInput,
     };
 
     if (this.run && this.run.levelUpOpen) {
@@ -1087,12 +1174,25 @@ export class AzerothEngine {
       return;
     }
 
-    if (startEdge && this.run && this.screen !== 'gameover' && this.screen !== 'title') {
-      if (!this.run.charModalOpen) {
-        this.togglePause();
+    if (this.screen === 'playing' && this.run && !this.run.charModalOpen) {
+      if ((this.run.countdownRemaining ?? 0) > 0 && (confirmEdge || startEdge)) {
+        this.skipCountdown();
+        return;
       }
-    } else if (backEdge && this.screen === 'paused' && this.run && !this.run.charModalOpen && this.pausedByUser) {
-      this.resumeFromPause();
+      if (startEdge) {
+        this.togglePause();
+      } else if (xEdge) {
+        this.toggleMute();
+      } else if (yEdge || selectEdge) {
+        this.onControllerOpenChar?.();
+      }
+      return;
+    }
+
+    if (this.screen === 'paused' && this.run && !this.run.charModalOpen && this.pausedByUser) {
+      if (startEdge || backEdge) {
+        this.resumeFromPause();
+      }
     }
   }
 
@@ -1221,6 +1321,8 @@ export class AzerothEngine {
         koTimer: 0,
         koMax: 0.55,
         dead: false,
+        dir: vectorToCardinalDir(r.x - ex, r.y - ey, 'down'),
+        animDist: 0,
       });
       r.bossGhost = 1;
       r.shakeTrauma = Math.min(1, r.shakeTrauma + 0.55);
@@ -1294,6 +1396,8 @@ export class AzerothEngine {
       koTimer: 0,
       koMax: 0.28,
       dead: false,
+      dir: vectorToCardinalDir(r.x - ex, r.y - ey, 'down'),
+      animDist: Math.random() * 44,
     });
   }
 
@@ -1316,7 +1420,12 @@ export class AzerothEngine {
       e.x += (knockX / kLen) * 5.5;
       e.y += (knockY / kLen) * 5.5;
     }
-    this.spawnBurst(e.x, e.y, crit.isCrit ? '#fde047' : color, crit.isCrit ? 7 : e.isBoss ? 5 : 3, crit.isCrit ? 130 : 95, crit.isCrit ? 3.5 : 2.8);
+    if (crit.isCrit) {
+      this.spawnBurst(e.x, e.y, '#fde047', 4, 130, 3.2);
+      this.spawnThemedBurst(e.x, e.y, r.classId, 5, 135, 3.8, 0.28);
+    } else {
+      this.spawnThemedBurst(e.x, e.y, r.classId, e.isBoss ? 5 : 3, 105, 3.2, 0.26);
+    }
 
     const weapon = getClassById(r.classId).weapon;
     const hitKind = isMelee ? 'melee' : 'spell';
@@ -1442,15 +1551,22 @@ export class AzerothEngine {
     const weapon = getClassById(r.classId).weapon;
     sfx.cast(sp.kind, weapon);
 
+    const race = getRaceById(r.raceId);
+    const heroSpriteSize = Math.round(56 * race.scale);
+    r.attackDuration = sp.kind === 'cleave' || sp.kind === 'proj' ? 0.22 : 0.26;
+    r.attackTimer = r.attackDuration;
+
     if (sp.kind === 'cleave') {
       const range = (sp.range || 90) * area;
       const arcSpan = sp.arc || 1.5;
       const angle = this.getAimAngle(this.nearestEnemy());
       const aimFacing = Math.cos(angle) >= 0 ? 1 : -1;
       r.facing = aimFacing;
+      r.dir = angleToCardinalDir(angle, r.dir);
+      const mount = getWeaponMountOffset(r.dir, heroSpriteSize, angle);
       r.aoes.push({
-        x: r.x,
-        y: r.y,
+        x: r.x + mount.x * 0.45,
+        y: r.y + mount.y * 0.45,
         radius: range,
         dur: 0.2,
         maxDur: 0.2,
@@ -1484,6 +1600,8 @@ export class AzerothEngine {
       const ny = Math.sin(angle);
       const aimFacing = nx >= 0 ? 1 : -1;
       r.facing = aimFacing;
+      r.dir = angleToCardinalDir(angle, r.dir);
+      const dashFrame = getRunFrame(r.walkDist, true);
       const dist = sp.range || 210;
       const startX = r.x;
       const startY = r.y;
@@ -1496,12 +1614,14 @@ export class AzerothEngine {
           x: startX + (tx - startX) * f,
           y: startY + (ty - startY) * f,
           facing: aimFacing,
+          dir: r.dir,
+          frame: dashFrame,
           life: 0.28 + f * 0.08,
           maxLife: 0.36,
           color: sp.color,
         });
       }
-      this.spawnBurst(startX, startY, sp.color, 8, 120, 3);
+      this.spawnThemedBurst(startX, startY, r.classId, 10, 125, 3.8);
       r.aoes.push({
         x: tx,
         y: ty,
@@ -1513,20 +1633,22 @@ export class AzerothEngine {
         color: sp.color,
         kind: 'dash',
       });
+      this.spawnThemedBurst(tx, ty, r.classId, 14, 165, 4.2);
       r.enemies.forEach((e) => {
         if (e.dead) return;
-        const d = Math.hypot(e.x - tx, e.y - ty);
-        if (d <= 88 * area + e.radius) {
-          this.damageEnemy(e, dmg, e.x - tx, e.y - ty, sp.color, true);
+        const dx = e.x - startX;
+        const dy = e.y - startY;
+        const proj = dx * nx + dy * ny;
+        const perp = Math.abs(-dx * ny + dy * nx);
+        const alongPath = proj >= -e.radius && proj <= dist + e.radius && perp <= 46 * area + e.radius;
+        const atEnd = Math.hypot(e.x - tx, e.y - ty) <= 88 * area + e.radius;
+        if (alongPath || atEnd) {
+          this.damageEnemy(e, dmg, nx, ny, sp.color, true);
         }
       });
-      r.x = tx;
-      r.y = ty;
-      r.invulnTimer = Math.max(r.invulnTimer, 0.36);
-      r.squashX = 1.24;
-      r.squashY = 0.8;
-      r.shakeTrauma = Math.min(1, r.shakeTrauma + 0.16);
-      this.spawnBurst(tx, ty, sp.color, 12, 160, 3.6);
+      r.squashX = 1.18;
+      r.squashY = 0.86;
+      r.shakeTrauma = Math.min(1, r.shakeTrauma + 0.14);
     } else if (sp.kind === 'nova') {
       const rad = (sp.radius || 125) * area;
       r.aoes.push({
@@ -1548,7 +1670,7 @@ export class AzerothEngine {
           this.damageEnemy(e, dmg, dx, dy, sp.color);
         }
       });
-      this.spawnBurst(r.x, r.y, sp.color, 14, 190, 3);
+      this.spawnThemedBurst(r.x, r.y, r.classId, 18, 200, 4.2);
       r.squashX = 0.92;
       r.squashY = 1.12;
     } else if (sp.kind === 'aoe') {
@@ -1574,11 +1696,15 @@ export class AzerothEngine {
     } else if (sp.kind === 'beam') {
       const angle = this.getAimAngle(this.nearestEnemy());
       r.facing = Math.cos(angle) >= 0 ? 1 : -1;
+      r.dir = angleToCardinalDir(angle, r.dir);
+      const mount = getWeaponMountOffset(r.dir, heroSpriteSize, angle);
+      const bx = r.x + mount.x;
+      const by = r.y + mount.y;
       const length = (sp.range || 260) * area;
       const width = (sp.width || 40) * area;
       r.beams.push({
-        x: r.x,
-        y: r.y,
+        x: bx,
+        y: by,
         angle,
         length,
         width,
@@ -1590,8 +1716,8 @@ export class AzerothEngine {
       const sin = Math.sin(angle);
       r.enemies.forEach((e) => {
         if (e.dead) return;
-        const dx = e.x - r.x;
-        const dy = e.y - r.y;
+        const dx = e.x - bx;
+        const dy = e.y - by;
         const proj = dx * cos + dy * sin;
         if (proj < -e.radius || proj > length + e.radius) return;
         const perp = Math.abs(-dx * sin + dy * cos);
@@ -1603,12 +1729,16 @@ export class AzerothEngine {
     } else {
       const angle = this.getAimAngle(this.nearestEnemy());
       r.facing = Math.cos(angle) >= 0 ? 1 : -1;
+      r.dir = angleToCardinalDir(angle, r.dir);
+      const mount = getWeaponMountOffset(r.dir, heroSpriteSize, angle);
+      const px = r.x + mount.x;
+      const py = r.y + mount.y;
       const spd = sp.speed || 460;
       r.projectiles.push({
-        x: r.x,
-        y: r.y,
-        prevX: r.x,
-        prevY: r.y,
+        x: px,
+        y: py,
+        prevX: px,
+        prevY: py,
         vx: Math.cos(angle) * spd,
         vy: Math.sin(angle) * spd,
         radius: 9.5 * area,
@@ -1682,6 +1812,8 @@ export class AzerothEngine {
   }
 
   private updateParticles(dt: number): void {
+    const theme = getClassEffectTheme(this.selectedClassId);
+    const t = performance.now() * 0.005;
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
@@ -1689,6 +1821,12 @@ export class AzerothEngine {
       if (p.life <= 0) {
         p.active = false;
         continue;
+      }
+      if (p.themed) {
+        p.vy += theme.particleGravity * dt;
+        if (theme.particleSway > 0) {
+          p.x += Math.sin(t + p.seed * 12) * theme.particleSway * dt;
+        }
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -1711,6 +1849,7 @@ export class AzerothEngine {
 
     // Visual-only timers always tick smoothly even during hitstop
     if (r.hitFlash > 0) r.hitFlash -= dt;
+    if (r.attackTimer > 0) r.attackTimer = Math.max(0, r.attackTimer - dt);
     if (r.shakeTrauma > 0) r.shakeTrauma = Math.max(0, r.shakeTrauma - dt * 1.9);
     r.squashX += (1 - r.squashX) * Math.min(1, dt * 14);
     r.squashY += (1 - r.squashY) * Math.min(1, dt * 14);
@@ -1749,16 +1888,19 @@ export class AzerothEngine {
     r.walkDist += moveStep;
     if (this.aimMode === 'gamepad') {
       r.aimAngle = this.gamepadAimAngle;
+      r.dir = angleToCardinalDir(this.gamepadAimAngle, r.dir);
       if (Math.abs(Math.cos(this.gamepadAimAngle)) > 0.1) {
         r.facing = Math.cos(this.gamepadAimAngle) >= 0 ? 1 : -1;
       }
     } else if (this.aimMode === 'mouse' && this.hasMouseAim) {
       r.aimAngle = computeAimAngle(this.viewW * 0.5, this.viewH * 0.5, this.mouseX, this.mouseY, r.aimAngle);
+      r.dir = angleToCardinalDir(r.aimAngle, r.dir);
       const aimDx = this.mouseX - this.viewW * 0.5;
       if (Math.abs(aimDx) > 4) r.facing = aimDx >= 0 ? 1 : -1;
-    } else if (Math.abs(ix) > 0.05) {
-      r.facing = ix > 0 ? 1 : -1;
-      r.aimAngle = r.facing > 0 ? 0 : Math.PI;
+    } else if (Math.hypot(ix, iy) > 0.05) {
+      r.dir = vectorToCardinalDir(ix, iy, r.dir);
+      r.aimAngle = Math.atan2(iy, ix);
+      if (Math.abs(ix) > 0.05) r.facing = ix > 0 ? 1 : -1;
     }
 
     // 10-second zone entry prep countdown before combat starts
@@ -1854,6 +1996,17 @@ export class AzerothEngine {
         a.tick -= dt;
         if (a.tick <= 0) {
           a.tick = 0.45;
+          if (a.kind === 'aoe') {
+            this.spawnThemedBurst(
+              a.x + (Math.random() - 0.5) * a.radius * 0.9,
+              a.y + (Math.random() - 0.5) * a.radius * 0.9,
+              r.classId,
+              5,
+              75,
+              4.0,
+              0.42
+            );
+          }
           r.enemies.forEach((e) => {
             if (!e.dead && Math.hypot(e.x - a.x, e.y - a.y) <= a.radius + e.radius) {
               this.damageEnemy(e, a.dmg, 0, 0, a.color);
@@ -1877,6 +2030,8 @@ export class AzerothEngine {
       if (e.hitFlash > 0) e.hitFlash -= dt;
       e.phase += dt * 4;
 
+      const prevEx = e.x;
+      const prevEy = e.y;
       const dx = r.x - e.x;
       const dy = r.y - e.y;
       const dist = Math.hypot(dx, dy) || 1;
@@ -1957,6 +2112,16 @@ export class AzerothEngine {
       } else {
         e.x += nx * e.speed * dt;
         e.y += ny * e.speed * dt;
+      }
+
+      const mdx = e.x - prevEx;
+      const mdy = e.y - prevEy;
+      const mStep = Math.hypot(mdx, mdy);
+      if (mStep > 0.05) {
+        e.animDist += mStep;
+        e.dir = vectorToCardinalDir(mdx, mdy, e.dir);
+      } else {
+        e.dir = vectorToCardinalDir(dx, dy, e.dir);
       }
 
       if (dist < e.radius + 16 && r.invulnTimer <= 0) {
@@ -2097,82 +2262,38 @@ export class AzerothEngine {
 
     renderZoneBackdrop(ctx, zone, camX, camY, this.viewW, this.viewH, now);
 
-    // AoEs & ground telegraphs
+    const heroTheme = getClassEffectTheme(this.selectedClassId);
+
+    // AoEs & ground telegraphs (bespoke class effects; enemy boss slams stay crimson)
     for (let i = 0; i < r.aoes.length; i++) {
       const a = r.aoes[i];
       const ax = a.x - camX;
       const ay = a.y - camY;
       const ratio = Math.max(0, a.dur / a.maxDur);
 
-      ctx.save();
-      if (a.kind === 'cleave') {
-        const ang = a.angle ?? (a.facing && a.facing < 0 ? Math.PI : 0);
-        const span = a.arc || 1.5;
-        ctx.globalAlpha = Math.max(0, ratio * 0.55);
-        ctx.fillStyle = a.color;
-        ctx.beginPath();
-        ctx.moveTo(ax, ay);
-        ctx.arc(ax, ay, a.radius, ang - span * 0.5, ang + span * 0.5);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.globalAlpha = Math.max(0, ratio * 0.95);
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 3.5;
-        ctx.beginPath();
-        ctx.arc(ax, ay, a.radius * 0.96, ang - span * 0.48, ang + span * 0.48);
-        ctx.stroke();
-      } else if (a.kind === 'nova' || a.kind === 'dash' || a.kind === 'slam') {
+      if (a.kind === 'slam') {
         const expand = 1 - ratio;
         const rad = a.radius * (0.45 + expand * 0.62);
+        ctx.save();
         ctx.globalAlpha = Math.max(0, ratio * 0.35);
         ctx.fillStyle = a.color;
         ctx.beginPath();
         ctx.arc(ax, ay, rad, 0, Math.PI * 2);
         ctx.fill();
-
         ctx.globalAlpha = Math.max(0, ratio * 0.92);
         ctx.strokeStyle = a.color;
         ctx.lineWidth = 4 * ratio + 1.5;
         ctx.beginPath();
         ctx.arc(ax, ay, rad, 0, Math.PI * 2);
         ctx.stroke();
-
-        ctx.globalAlpha = Math.max(0, ratio * 0.6);
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(ax, ay, rad * 0.78, 0, Math.PI * 2);
-        ctx.stroke();
-      } else {
-        // Persistent pulsing ground circle with rotating rune dashes
-        const pulse = 0.85 + Math.sin(now * 0.008) * 0.15;
-        ctx.globalAlpha = Math.min(0.28, ratio * 0.55) * pulse;
-        ctx.fillStyle = a.color;
-        ctx.beginPath();
-        ctx.arc(ax, ay, a.radius, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.globalAlpha = Math.min(0.75, ratio * 1.1);
-        ctx.strokeStyle = a.color;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(ax, ay, a.radius, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.save();
-        ctx.translate(ax, ay);
-        ctx.rotate(now * 0.0012);
-        ctx.setLineDash([14, 10]);
-        ctx.strokeStyle = '#ffffff';
-        ctx.globalAlpha = Math.min(0.32, ratio * 0.6);
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, a.radius * 0.82, 0, Math.PI * 2);
-        ctx.stroke();
         ctx.restore();
+      } else if (a.kind === 'cleave') {
+        renderCleaveEffect(ctx, a, ax, ay, ratio, heroTheme, now);
+      } else if (a.kind === 'nova' || a.kind === 'dash') {
+        renderNovaOrDashEffect(ctx, a, ax, ay, a.radius, ratio, heroTheme, now);
+      } else {
+        renderAoeEffect(ctx, a, ax, ay, ratio, heroTheme, now);
       }
-      ctx.restore();
     }
 
     // Enemy telegraphs (boss slam ring + charger flash indicator)
@@ -2242,80 +2363,62 @@ export class AzerothEngine {
       ctx.fillRect(gx - 1.5, gy - 2, 3, 2);
     }
 
-    // Beams
+    // Beams (bespoke per-class effects)
     for (let i = 0; i < r.beams.length; i++) {
       const b = r.beams[i];
       const ratio = Math.max(0, b.dur / b.maxDur);
-      const bx = b.x - camX;
-      const by = b.y - camY;
-      ctx.save();
-      ctx.translate(bx, by);
-      ctx.rotate(b.angle);
-      ctx.globalAlpha = ratio * 0.42;
-      ctx.fillStyle = b.color;
-      ctx.fillRect(0, -b.width * 0.5, b.length, b.width);
-      ctx.globalAlpha = ratio * 0.9;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, -b.width * 0.16, b.length, b.width * 0.32);
-      ctx.restore();
+      renderBeamEffect(ctx, b, b.x - camX, b.y - camY, ratio, heroTheme, now);
     }
 
-    // Projectiles with crisp trails
+    // Projectiles with crisp trails & bespoke per-class silhouettes
     for (let i = 0; i < r.projectiles.length; i++) {
       const p = r.projectiles[i];
-      const px = p.x - camX;
-      const py = p.y - camY;
-      const tx = px - p.vx * 0.045;
-      const ty = py - p.vy * 0.045;
-      ctx.save();
-      ctx.strokeStyle = p.color;
-      ctx.lineWidth = p.radius * 1.1;
-      ctx.lineCap = 'round';
-      ctx.globalAlpha = 0.35;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(px, py);
-      ctx.stroke();
-
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(px, py, p.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(px, py, p.radius * 0.45, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      renderProjectileEffect(ctx, p, p.x - camX, p.y - camY, heroTheme, now);
     }
 
-    // Dash afterimages
+    // Dash afterimages (preserve exact 4-direction facing & running stride)
     const cls = getClassById(this.selectedClassId);
     const race = getRaceById(this.selectedRaceId);
+    const moving = Math.hypot(r.vx, r.vy) > 5;
+    const heroFrame = getRunFrame(r.walkDist, moving);
+    const attackPose = getAttackPoseFromTimer(r.attackTimer, r.attackDuration);
     const heroSpr = getHeroSprite(
       this.selectedRaceId,
       this.selectedClassId,
       this.meta.ownedPieces,
       undefined,
-      this.meta.equippedPieces
+      this.meta.equippedPieces,
+      r.dir,
+      heroFrame,
+      attackPose
     );
-    const hSize = Math.round(52 * race.scale);
+    const hSize = Math.round(56 * race.scale);
     for (let i = 0; i < r.afterimages.length; i++) {
       const ai = r.afterimages[i];
+      const aiSpr = getHeroSprite(
+        this.selectedRaceId,
+        this.selectedClassId,
+        this.meta.ownedPieces,
+        undefined,
+        this.meta.equippedPieces,
+        ai.dir,
+        ai.frame,
+        attackPose
+      );
       ctx.save();
       ctx.globalAlpha = (ai.life / ai.maxLife) * 0.45;
       ctx.translate(ai.x - camX, ai.y - camY);
-      if (ai.facing < 0) ctx.scale(-1, 1);
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(heroSpr, -hSize * 0.5, -hSize * 0.55, hSize, hSize);
+      ctx.drawImage(aiSpr, -hSize * 0.5, -hSize * 0.55, hSize, hSize);
       ctx.restore();
     }
 
-    // Enemies (sorted softly by Y so overlapping looks natural)
+    // Enemies (4 cardinal directions + animated running cycles)
     for (let i = 0; i < r.enemies.length; i++) {
       const e = r.enemies[i];
-      const spr = getNpcSprite(e.name, e.isBoss);
-      const baseSize = e.isBoss ? 78 : e.archetype === 'brute' ? 48 : 42;
+      const enemyFrame = e.dead ? 0 : getRunFrame(e.animDist, true);
+      const spr = getNpcSprite(e.name, e.isBoss, e.dir, enemyFrame);
+      const baseSize = e.isBoss ? 86 : e.archetype === 'brute' ? 52 : 46;
       const sx = e.x - camX;
       const sy = e.y - camY;
       if (sx < -100 || sx > this.viewW + 100 || sy < -100 || sy > this.viewH + 100) continue;
@@ -2325,7 +2428,7 @@ export class AzerothEngine {
         ctx.strokeStyle = 'rgba(226, 177, 78, 0.8)';
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.ellipse(sx, sy + baseSize * 0.34, 36, 13, 0, 0, Math.PI * 2);
+        ctx.ellipse(sx, sy + baseSize * 0.34, 38, 13, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -2337,15 +2440,14 @@ export class AzerothEngine {
         ctx.globalAlpha = koRatio;
         ctx.scale(1 + (1 - koRatio) * 0.16, koRatio * 0.85 + 0.15);
       } else {
-        const wobble = Math.sin(e.phase) * 2.2;
+        const wobble = Math.sin(e.phase) * 1.4;
         ctx.translate(0, wobble);
       }
-      if (e.x > r.x) ctx.scale(-1, 1);
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(spr, -baseSize * 0.5, -baseSize * 0.5, baseSize, baseSize);
       if (e.hitFlash > 0) {
         ctx.fillStyle = 'rgba(255,255,255,0.62)';
-        ctx.fillRect(-baseSize * 0.4, -baseSize * 0.42, baseSize * 0.8, baseSize * 0.84);
+        ctx.fillRect(-baseSize * 0.38, -baseSize * 0.4, baseSize * 0.76, baseSize * 0.8);
       }
       ctx.restore();
 
@@ -2361,23 +2463,41 @@ export class AzerothEngine {
     }
 
     // Hero class aura ring + sprite with distance-synced bob & squash-and-stretch
-    const moving = Math.hypot(r.vx, r.vy) > 5;
-    const bob = moving ? Math.abs(Math.sin(r.walkDist * 0.065)) * -4 : Math.sin(now * 0.004) * 1.2;
+    const bob = moving ? Math.abs(Math.sin(r.walkDist * 0.065)) * -3.5 : Math.sin(now * 0.004) * 1.0;
 
     ctx.save();
-    ctx.strokeStyle = cls.color;
-    ctx.globalAlpha = 0.5;
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = heroTheme.motif === 'black_neon' ? '#00f5ff' : cls.color;
+    if (heroTheme.motif === 'black_neon' || heroTheme.motif === 'neon_glaive' || heroTheme.motif === 'tri_unholy') {
+      ctx.shadowColor = heroTheme.glow;
+      ctx.shadowBlur = 10;
+    }
+    ctx.globalAlpha = heroTheme.motif === 'black_neon' ? 0.85 : 0.58;
+    ctx.lineWidth = heroTheme.motif === 'black_neon' ? 2.6 : 2.1;
     ctx.beginPath();
-    ctx.ellipse(r.x - camX, r.y - camY + hSize * 0.34, hSize * 0.37, hSize * 0.14, 0, 0, Math.PI * 2);
+    ctx.ellipse(r.x - camX, r.y - camY + hSize * 0.34, hSize * 0.35, hSize * 0.13, 0, 0, Math.PI * 2);
     ctx.stroke();
+    if (heroTheme.motif === 'tri_unholy') {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.ellipse(r.x - camX, r.y - camY + hSize * 0.34, hSize * 0.41, hSize * 0.16, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#39ff14';
+      ctx.beginPath();
+      ctx.ellipse(r.x - camX, r.y - camY + hSize * 0.34, hSize * 0.29, hSize * 0.1, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (heroTheme.motif === 'leaves') {
+      ctx.strokeStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.ellipse(r.x - camX, r.y - camY + hSize * 0.34, hSize * 0.41, hSize * 0.16, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
 
     // Subtle directional mouse / right-stick aim chevron around hero
     if ((this.aimMode === 'mouse' && this.hasMouseAim) || this.aimMode === 'gamepad') {
       if (this.screen === 'playing') {
       const ang = r.aimAngle;
-      const dist = hSize * 0.64;
+      const dist = hSize * 0.62;
       const ax = r.x - camX + Math.cos(ang) * dist;
       const ay = r.y - camY + Math.sin(ang) * dist;
       ctx.save();
@@ -2400,12 +2520,12 @@ export class AzerothEngine {
 
     ctx.save();
     ctx.translate(r.x - camX, r.y - camY + bob);
-    ctx.scale(r.facing < 0 ? -r.squashX : r.squashX, r.squashY);
+    ctx.scale(r.squashX, r.squashY);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(heroSpr, -hSize * 0.5, -hSize * 0.55, hSize, hSize);
     if (r.hitFlash > 0) {
       ctx.fillStyle = 'rgba(248,113,113,0.5)';
-      ctx.fillRect(-hSize * 0.4, -hSize * 0.42, hSize * 0.8, hSize * 0.84);
+      ctx.fillRect(-hSize * 0.38, -hSize * 0.4, hSize * 0.76, hSize * 0.8);
     }
     ctx.restore();
 
@@ -2494,17 +2614,34 @@ export class AzerothEngine {
       }
     }
 
-    // Pooled particles
+    // Pooled particles (class-themed motifs for spell/attack VFX, crisp circles for pickups/gold)
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x - camX, p.y - camY, p.size, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      const alpha = Math.max(0, p.life / p.maxLife);
+      if (p.themed) {
+        drawThemedParticle(
+          ctx,
+          p.x - camX,
+          p.y - camY,
+          p.size,
+          alpha,
+          p.color,
+          heroTheme.motif,
+          p.seed,
+          p.vx,
+          p.vy,
+          now
+        );
+      } else {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x - camX, p.y - camY, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     // Floating Combat / Gold Texts

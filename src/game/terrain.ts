@@ -144,20 +144,40 @@ function getGroundTex(ctx: CanvasRenderingContext2D, z: ZoneDef): GroundCacheEnt
       g.lineTo(x + p[1] * 3 - 1.5, y - 4 - p[2] * 4);
       g.stroke();
     });
-    if (z.id === 'zangarmarsh') {
+    if (z.id === 'maldraxxus' || z.id === 'dungeon_plaguefall') {
       each(7, (x, y, p) => {
         const gr = g.createRadialGradient(x, y, 2, x, y, 50);
-        gr.addColorStop(0, 'rgba(110,230,240,.8)');
-        gr.addColorStop(0.8, 'rgba(20,110,140,.55)');
+        gr.addColorStop(0, 'rgba(132,204,22,.78)');
+        gr.addColorStop(0.8, 'rgba(54,83,20,.55)');
         gr.addColorStop(1, 'rgba(0,0,0,0)');
         g.fillStyle = gr;
         g.beginPath();
         g.ellipse(x, y, 36 + p[0] * 24, 18 + p[1] * 10, 0, 0, 6.283);
         g.fill();
       });
+    } else if (z.id === 'ardenweald' || z.id === 'dungeon_deotherside') {
+      each(7, (x, y, p) => {
+        const gr = g.createRadialGradient(x, y, 2, x, y, 50);
+        gr.addColorStop(0, 'rgba(96,165,250,.72)');
+        gr.addColorStop(0.8, 'rgba(30,64,175,.48)');
+        gr.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gr;
+        g.beginPath();
+        g.ellipse(x, y, 34 + p[0] * 22, 16 + p[1] * 10, 0, 0, 6.283);
+        g.fill();
+      });
     }
   } else if (d === 'crack') {
-    const ck = z.id === 'deepholm' ? '#c084fc' : '#fb923c';
+    const ck =
+      z.id === 'deepholm' || z.id === 'dungeon_stonecore'
+        ? '#c084fc'
+        : z.id === 'oribos' || z.id === 'dungeon_tazavesh'
+          ? '#38bdf8'
+          : z.id === 'revendreth' || z.id === 'dungeon_nathria'
+            ? '#ef4444'
+            : z.id === 'themaw' || z.id === 'dungeon_torghast'
+              ? '#2dd4bf'
+              : '#fb923c';
     each(34, (x, y, p) => {
       g.save();
       g.shadowColor = ck;

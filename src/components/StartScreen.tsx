@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { BarChart3, CheckCircle2, Coins, Download, Home, Lock, Play, Shield, Skull, Sparkles, Swords, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
+import { BarChart3, CheckCircle2, Coffee, Coins, Download, Gamepad2, Home, Lock, Play, Shield, Skull, Sparkles, Swords, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { WOW_CLASSES, WOW_DUNGEONS, WOW_RACES, WOW_ZONES } from '../game/data';
 import {
   canCombo,
@@ -18,7 +18,7 @@ import {
   resolveDungeonDifficulty,
 } from '../game/rules';
 import { SavedRunSnapshot } from '../game/storage';
-import { DungeonDifficulty, MetaState } from '../game/types';
+import { CardinalDir, DungeonDifficulty, MetaState } from '../game/types';
 import { SpriteCanvas } from './SpriteCanvas';
 
 interface StartScreenProps {
@@ -39,12 +39,13 @@ interface StartScreenProps {
   onExportSave: () => void;
   onImportSave: (file: File) => void;
   muted?: boolean;
+  controllerConnected?: boolean;
   onToggleMute?: () => void;
   onOpenWebsite?: () => void;
   onStart: () => void;
 }
 
-const RACE_FILTERS = ['all', 'Alliance', 'Horde', 'Neutral'] as const;
+const RACE_FILTERS = ['all', 'Alliance', 'Horde', 'Neutral', 'Skyborne'] as const;
 const LOCATION_TABS = [
   { key: 'zones', label: 'Zones' },
   { key: 'dungeons', label: 'Dungeons' },
@@ -77,6 +78,7 @@ export function StartScreen({
   onExportSave,
   onImportSave,
   muted = false,
+  controllerConnected = false,
   onToggleMute,
   onOpenWebsite,
   onStart,
@@ -86,6 +88,8 @@ export function StartScreen({
     getZoneById(selectedZoneId).isDungeon ? 'dungeons' : 'zones'
   );
   const [hoveredDungeon, setHoveredDungeon] = useState<HoveredDungeonTooltip | null>(null);
+  const [previewDir, setPreviewDir] = useState<CardinalDir>('down');
+  const [previewRun, setPreviewRun] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const cls = getClassById(selectedClassId);
@@ -139,12 +143,22 @@ export function StartScreen({
                 Azeroth Survivorz 2d
               </h1>
               <p className="text-[11px] sm:text-xs text-slate-400 mt-1 truncate">
-                13 Classes · 26 Races · 24 Zones · 24 Dungeons · 10-Minute Boss Runs
+                13 Classes · 27 Races · 23 Zones · 23 Dungeons · 10-Minute Boss Runs
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="https://buymeacoffee.com/AS2d"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="menu-buy-coffee"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.04] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-[#e2b14e]/55 hover:text-[#f5d07a]"
+            >
+              <Coffee className="w-3.5 h-3.5 text-[#e2b14e]" aria-hidden="true" />
+              Buy me a coffee
+            </a>
             <div className="hidden sm:flex items-center gap-2 px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-medium text-amber-200">
               <Coins className="w-3.5 h-3.5 text-[#e2b14e]" aria-hidden="true" />
               <span className="text-slate-400">Bank</span>
@@ -278,7 +292,43 @@ export function StartScreen({
                     alignBottom
                     ownedPieces={meta.ownedPieces}
                     equippedPieces={meta.equippedPieces}
+                    dir={previewDir}
+                    animate={previewRun}
                   />
+                </div>
+                <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1">
+                  {(['left', 'up', 'down', 'right'] as const).map((d) => {
+                    const glyph = d === 'left' ? '◄' : d === 'up' ? '▲' : d === 'down' ? '▼' : '►';
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setPreviewDir(d)}
+                        title={`Face ${d}`}
+                        aria-label={`Face ${d}`}
+                        className={`w-6 h-6 rounded text-[10px] font-bold transition cursor-pointer ${
+                          previewDir === d
+                            ? 'bg-[#e2b14e]/25 text-[#f5d07a] border border-[#e2b14e]/55'
+                            : 'bg-black/35 text-slate-400 border border-white/10 hover:text-slate-100'
+                        }`}
+                      >
+                        {glyph}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setPreviewRun((v) => !v)}
+                    title={previewRun ? 'Stop running preview' : 'Preview running animation'}
+                    aria-label={previewRun ? 'Stop running preview' : 'Preview running animation'}
+                    className={`px-2 h-6 rounded text-[10px] font-bold uppercase tracking-wide transition cursor-pointer ${
+                      previewRun
+                        ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50'
+                        : 'bg-black/35 text-slate-400 border border-white/10 hover:text-slate-100'
+                    }`}
+                  >
+                    {previewRun ? 'Run' : 'Idle'}
+                  </button>
                 </div>
               </div>
 
@@ -289,7 +339,18 @@ export function StartScreen({
                     {race.name} {cls.name}
                   </div>
                   <div className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
-                    <span style={{ color: cls.color }} className="font-semibold">
+                    <span
+                      style={{
+                        color: cls.id === 'evoker' ? '#e2e8f0' : cls.color,
+                        textShadow:
+                          cls.id === 'evoker'
+                            ? '0 0 8px rgba(0, 245, 255, 0.9)'
+                            : cls.id === 'demonhunter'
+                              ? '0 0 8px rgba(232, 121, 249, 0.7)'
+                              : undefined,
+                      }}
+                      className="font-semibold"
+                    >
                       {cls.role}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -310,10 +371,12 @@ export function StartScreen({
                       <span className="truncate">{zone.name}</span>
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-400">{zoneReq ? 'Unlocked By' : 'Region'}</span>
-                    <span className="text-slate-300 truncate">{zoneReq ? zoneReq.name : zone.continent}</span>
-                  </div>
+                  {zoneReq && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">Unlocked By</span>
+                      <span className="text-slate-300 truncate">{zoneReq.name}</span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-400">Final Boss</span>
                     <span className="text-rose-300 font-semibold truncate">{zone.boss}</span>
@@ -385,8 +448,20 @@ export function StartScreen({
                 <span>Bank Gold</span>
                 <span className="font-mono-num font-bold">{meta.gold}g</span>
               </div>
-              <div>
-                <span className="text-slate-300 font-medium">Move:</span> WASD / Arrows / Touch
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-slate-300 font-medium">Move:</span> WASD / Arrows / Touch / Controller
+                </div>
+                {controllerConnected && (
+                  <span
+                    title="Controller connected"
+                    aria-label="Controller connected"
+                    className="inline-flex items-center gap-1 text-emerald-300 font-semibold shrink-0"
+                  >
+                    <Gamepad2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="text-[10px]">Pad</span>
+                  </span>
+                )}
               </div>
               <div>
                 <span className="text-slate-300 font-medium">Unlocks:</span> Race &amp; Class 100g · Gear T1–T5 (300g–1500g)
@@ -501,7 +576,22 @@ export function StartScreen({
                     >
                       <span
                         className="w-1.5 h-5 rounded-full shrink-0"
-                        style={{ background: unlocked ? c.color : '#475569' }}
+                        style={{
+                          background: !unlocked
+                            ? '#475569'
+                            : c.id === 'deathknight'
+                              ? 'linear-gradient(180deg, #38bdf8 0%, #ff1e42 50%, #39ff14 100%)'
+                              : c.id === 'druid'
+                                ? 'linear-gradient(180deg, #f97316 0%, #22c55e 100%)'
+                                : c.color,
+                          boxShadow: !unlocked
+                            ? undefined
+                            : c.id === 'evoker'
+                              ? '0 0 0 1px #00f5ff, 0 0 8px rgba(0, 245, 255, 0.85)'
+                              : c.id === 'demonhunter'
+                                ? '0 0 8px rgba(232, 121, 249, 0.8)'
+                                : undefined,
+                        }}
                         aria-hidden="true"
                       />
                       <div className="min-w-0 flex-1">

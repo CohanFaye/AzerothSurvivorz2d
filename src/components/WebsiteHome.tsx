@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { Coffee } from 'lucide-react';
+
+const DONATE_URL = 'https://buymeacoffee.com/AS2d';
 
 interface WebsiteHomeProps {
   onPlayNow: () => void;
@@ -8,46 +11,45 @@ interface WebsiteHomeProps {
 }
 
 const CLASSES_DATA = [
-  { name: 'Warrior', color: '#C79C6E', desc: 'Cleave through packs with sweeping steel and shockwaves.' },
-  { name: 'Paladin', color: '#F58CBA', desc: 'Consecrate the ground and hurl radiant hammers.' },
-  { name: 'Hunter', color: '#ABD473', desc: 'Rain arrows, traps, and wild beast strikes from afar.' },
-  { name: 'Rogue', color: '#FFF569', desc: 'Shred enemies with rapid blades, poisons, and fan of knives.' },
-  { name: 'Priest', color: '#FFFFFF', desc: 'Purge hordes with holy nova and searing shadow bolts.' },
-  { name: 'Death Knight', color: '#C41F3B', desc: 'Command icy winds, blood boils, and death and decay.' },
-  { name: 'Shaman', color: '#0070DE', desc: 'Chain lightning, elemental storms, and totemic fire.' },
-  { name: 'Mage', color: '#69CCF0', desc: 'Unleash blizzards, arcane missiles, and explosive meteors.' },
-  { name: 'Warlock', color: '#9482C9', desc: 'Flood the arena with fel fire, curses, and chaos bolts.' },
-  { name: 'Monk', color: '#00FF96', desc: 'Spinning crane kicks and sweeping chi blasts.' },
-  { name: 'Druid', color: '#FF7D0A', desc: 'Starfall, moonfire, and primal hurricane bursts.' },
-  { name: 'Demon Hunter', color: '#A330C9', desc: 'Slice through swarms with eye beams and glaive storms.' },
-  { name: 'Evoker', color: '#33937F', desc: 'Scorch the battlefield with dragonfire breath and azure orbs.' },
+  { name: 'Warrior', color: '#C8A070', desc: 'Cleave through packs with light brown steel arcs and dust shockwaves.' },
+  { name: 'Paladin', color: '#FACC15', desc: 'Consecrate the ground with radiant yellow light and golden hammers.' },
+  { name: 'Hunter', color: '#22C55E', desc: 'Rain green arrows, volleys, and feathered strikes from afar.' },
+  { name: 'Rogue', color: '#B91C1C', desc: 'Shred enemies with blood red blades, daggers, and fan of knives.' },
+  { name: 'Priest', color: '#F8FAFC', desc: 'Purge hordes with pure white halos and radiant light beams.' },
+  { name: 'Unholy Paladin', color: '#FF1E42', desc: 'Strike with frost cyan, neon red runes, and unholy green miasma.' },
+  { name: 'Shaman', color: '#1D4ED8', desc: 'Unleash dark blue electric storms and branching chain lightning.' },
+  { name: 'Mage', color: '#A855F7', desc: 'Cast arcane runes, astral hexagrams, and explosive orbs.' },
+  { name: 'Necromancer', color: '#7E22CE', desc: 'Flood the arena with purple soulfire, curses, and spectral wisps.' },
+  { name: 'Monk', color: '#2DD4BF', desc: 'Flow with aquamarine chi spirals, mist rings, and sweeping strikes.' },
+  { name: 'Nature Mage', color: '#F97316', desc: 'Summon swirling orange and green falling leaves and wild vines.' },
+  { name: 'Demon Fighter', color: '#7C3AED', desc: 'Slice through swarms with dark purple neon glaives and eye beams.' },
+  { name: 'Enoker Magi', color: '#090B10', desc: 'Scorch the battlefield with black neon void beams and draconic surge.' },
 ] as const;
 
 const ZONES_DATA = [
-  { name: 'Elwynn Forest', boss: 'Hogger', reward: '+250g', dungeon: 'Fargodeep Mine', color: '#4d7c4f' },
-  { name: 'Westfall', boss: 'Edwin VanCleef', reward: '+250g', dungeon: 'The Deadmines', color: '#a38958' },
-  { name: 'Duskwood', boss: "Mor'Ladim", reward: '+250g', dungeon: 'Twilight Grove', color: '#465448' },
-  { name: 'Stranglethorn Vale', boss: 'Hakkar Avatar', reward: '+250g', dungeon: "Zul'Gurub", color: '#4c804e' },
-  { name: 'Searing Gorge', boss: 'Ragnaros Echo', reward: '+250g', dungeon: 'Blackrock Depths', color: '#6b473a' },
-  { name: 'Durotar', boss: 'Gazlowe Warlord', reward: '+250g', dungeon: 'Ragefire Chasm', color: '#b57b52' },
-  { name: 'The Barrens', boss: 'Mankrik Nemesis', reward: '+250g', dungeon: 'Wailing Caverns', color: '#a68d4e' },
-  { name: 'Ashenvale', boss: 'Grommash Shade', reward: '+250g', dungeon: 'Blackfathom Deeps', color: '#3b735c' },
-  { name: 'Tanaris', boss: 'Sandfury Pharaoh', reward: '+250g', dungeon: "Zul'Farrak", color: '#c4a65a' },
-  { name: 'Silithus', boss: "C'Thun Fragment", reward: '+250g', dungeon: "Ahn'Qiraj", color: '#8f7553' },
-  { name: 'Hellfire Peninsula', boss: 'Magtheridon', reward: '+250g', dungeon: 'Hellfire Ramparts', color: '#8f4438' },
-  { name: 'Zangarmarsh', boss: 'Lady Vashj Echo', reward: '+250g', dungeon: 'The Slave Pens', color: '#486b7a' },
-  { name: 'Nagrand', boss: 'Kilrogg Warden', reward: '+250g', dungeon: 'Auchindoun', color: '#789c56' },
-  { name: 'Borean Tundra', boss: 'Malygos Aspect', reward: '+250g', dungeon: 'The Nexus', color: '#a6bfcc' },
-  { name: 'Icecrown', boss: 'The Lich King', reward: '+250g', dungeon: 'Pit of Saron', color: '#728291' },
-  { name: 'Deepholm', boss: 'Therazane Fury', reward: '+250g', dungeon: 'The Stonecore', color: '#586270' },
-  { name: 'Jade Forest', boss: 'Sha of Doubt', reward: '+250g', dungeon: 'Temple of the Jade Serpent', color: '#49825d' },
-  { name: 'Kun-Lai Summit', boss: 'Nalak Stormlord', reward: '+250g', dungeon: 'Shado-Pan Monastery', color: '#b8c7d1' },
-  { name: 'Frostfire Ridge', boss: 'Blackhand', reward: '+250g', dungeon: 'Bloodmaul Slag Mines', color: '#6b727a' },
-  { name: 'Suramar', boss: "Gul'dan Remnant", reward: '+250g', dungeon: 'Court of Stars', color: '#634d7a' },
-  { name: 'Zuldazar', boss: 'King Rastakhan', reward: '+250g', dungeon: "Atal'Dazar", color: '#4f8556' },
-  { name: 'Tiragarde Sound', boss: 'Lady Ashvane', reward: '+250g', dungeon: 'Freehold', color: '#5a7852' },
-  { name: "Ohn'ahran Plains", boss: 'Raszageth Echo', reward: '+250g', dungeon: 'The Nokhud Offensive', color: '#829c56' },
-  { name: 'Isle of Dorn', boss: 'Queen Ansurek', reward: '+250g', dungeon: 'Cinderbrew Meadery', color: '#587857' },
+  { name: 'Forest of Elvym', boss: 'Hogger', reward: '+250g', dungeon: 'Mines of Fargodepths', color: '#3f7d3a' },
+  { name: "Tar'Duro", boss: 'Gazlowe Warlord', reward: '+250g', dungeon: 'Chasm of Fire', color: '#b86b35' },
+  { name: 'EastFall', boss: 'Edwin VanCleef', reward: '+250g', dungeon: 'The Deepmines', color: '#a68346' },
+  { name: 'The Desolate Barrens', boss: 'Mankrik Nemesis', reward: '+250g', dungeon: 'Screaming Caverns', color: '#b98f45' },
+  { name: 'Wood of Dusk', boss: "Mor'Ladim", reward: '+250g', dungeon: 'Grove of Twilight', color: '#2a3d33' },
+  { name: 'Vale of Ashen', boss: 'Grommash Shade', reward: '+250g', dungeon: 'Whitefathom Depths', color: '#2f6e52' },
+  { name: "Vale of Choking'Thorns", boss: 'Hakkar Avatar', reward: '+250g', dungeon: "Gurub'Zool", color: '#2f7a44' },
+  { name: 'Burning Gorge', boss: 'Ragnaros Echo', reward: '+250g', dungeon: 'The Hold of Blackrocks', color: '#4a251d' },
+  { name: "Ris'Tana", boss: 'Sandfury Pharaoh', reward: '+250g', dungeon: "Farak'Zool", color: '#d6b267' },
+  { name: 'Salathos', boss: "C'Thun Fragment", reward: '+250g', dungeon: "Quiraj'Ahnn", color: '#9c7844' },
+  { name: 'The Maelstrom Depths', boss: 'Therazane Fury', reward: '+250g', dungeon: 'The Center of Stone', color: '#475569' },
+  { name: 'Crown of Ice', boss: 'The Lich King', reward: '+250g', dungeon: 'Pit of Ice', color: '#6d8294' },
+  { name: 'Green Gem Forest', boss: 'Sha of Doubt', reward: '+250g', dungeon: 'Temple of the Gem Dragon', color: '#348c62' },
+  { name: "Summit of Lai 'Kun", boss: 'Nalak Stormlord', reward: '+250g', dungeon: 'Monastery of Shadow', color: '#cfe3ed' },
+  { name: "Amar'Sur", boss: "Gul'dan Remnant", reward: '+250g', dungeon: 'Court of Burning Suns', color: '#4c3a69' },
+  { name: "Dazar'Zula", boss: 'King Rastakhan', reward: '+250g', dungeon: 'Queens Rest', color: '#3b8252' },
+  { name: "Dan'Gul's Portal", boss: 'Magtheridon', reward: '+250g', dungeon: 'Tower of Hellfire', color: '#8f3322' },
+  { name: "Bos'Orii", boss: "The Arbiter's Echo", reward: '+250g', dungeon: "Vesh'Tazah", color: '#4c576b' },
+  { name: "Bastion's Keep", boss: 'Devos, Paragon', reward: '+250g', dungeon: 'Ascending Spire', color: '#c4b878' },
+  { name: "Draxx'mal", boss: 'Margrave Krexus', reward: '+250g', dungeon: 'Arena of Plague', color: '#3e5435' },
+  { name: 'Wealding Arden', boss: "Mueh'zala Shade", reward: '+250g', dungeon: 'Da Other Realm', color: '#24416b' },
+  { name: "Vampire's Lair", boss: 'Sire Denathrius', reward: '+250g', dungeon: 'TransylNathria', color: '#4a353a' },
+  { name: 'The Mavv', boss: 'The Jailer', reward: '+250g', dungeon: 'Tower of the Punished', color: '#2e3036' },
 ] as const;
 
 export function WebsiteHome({
@@ -224,17 +226,29 @@ export function WebsiteHome({
             </button>
           </nav>
 
-          <button
-            type="button"
-            data-testid="header-play-now"
-            onClick={onPlayNow}
-            className="inline-flex items-center gap-2 rounded-lg border border-gold-400/50 bg-gradient-to-b from-gold-400 to-gold-600 px-4 py-2 text-xs font-bold tracking-wide text-obsidian-950 shadow-lg shadow-gold-500/20 transition hover:brightness-110 cursor-pointer"
-          >
-            Play Now
-            <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M8 5v14l11-7z" />
-            </svg>
-          </button>
+          <div className="flex items-center gap-2.5">
+            <a
+              href={DONATE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="header-donate"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-obsidian-900/80 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-gold-400/50 hover:text-gold-300"
+            >
+              <Coffee className="h-3.5 w-3.5 text-gold-400" aria-hidden="true" />
+              Buy me a coffee
+            </a>
+            <button
+              type="button"
+              data-testid="header-play-now"
+              onClick={onPlayNow}
+              className="inline-flex items-center gap-2 rounded-lg border border-gold-400/50 bg-gradient-to-b from-gold-400 to-gold-600 px-4 py-2 text-xs font-bold tracking-wide text-obsidian-950 shadow-lg shadow-gold-500/20 transition hover:brightness-110 cursor-pointer"
+            >
+              Play Now
+              <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -243,7 +257,7 @@ export function WebsiteHome({
         <section className="relative mx-auto max-w-7xl px-4 pb-16 pt-16 text-center sm:px-6 sm:pt-24 lg:px-8">
           <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-gold-500/30 bg-gold-500/10 px-3.5 py-1 text-xs font-semibold text-gold-300">
             <span className="h-1.5 w-1.5 rounded-full bg-gold-400" />
-            13 Classes · 26 Races · 24 Zones · 24 Dungeons
+            13 Classes · 27 Races · 23 Zones · 23 Dungeons
           </div>
 
           <h1 className="mx-auto mt-6 max-w-4xl font-display text-4xl font-black tracking-tight text-slate-50 sm:text-6xl lg:text-7xl">
@@ -255,8 +269,8 @@ export function WebsiteHome({
 
           <p className="mx-auto mt-5 max-w-2xl text-sm leading-relaxed text-slate-400 sm:text-base">
             A Vampire Survivors-style dark-fantasy action game set across{' '}
-            <strong className="text-slate-200">24 fantasy zones</strong> and{' '}
-            <strong className="text-slate-200">24 unlockable dungeons</strong>. Master 13 iconic
+            <strong className="text-slate-200">23 fantasy zones</strong> and{' '}
+            <strong className="text-slate-200">23 unlockable dungeons</strong>. Master 13 iconic
             classes, stack talent trees, collect tier armor sets, and survive relentless 10-minute
             boss runs.
           </p>
@@ -297,15 +311,15 @@ export function WebsiteHome({
               <div className="mt-0.5 text-xs text-slate-400">Playable Classes</div>
             </div>
             <div className="rounded-xl border border-white/10 bg-obsidian-900/75 p-4 backdrop-blur-sm">
-              <div className="font-display text-2xl font-black text-gold-400">26</div>
+              <div className="font-display text-2xl font-black text-gold-400">27</div>
               <div className="mt-0.5 text-xs text-slate-400">Classic Races</div>
             </div>
             <div className="rounded-xl border border-white/10 bg-obsidian-900/75 p-4 backdrop-blur-sm">
-              <div className="font-display text-2xl font-black text-gold-400">24</div>
+              <div className="font-display text-2xl font-black text-gold-400">23</div>
               <div className="mt-0.5 text-xs text-slate-400">Zones to Conquer</div>
             </div>
             <div className="rounded-xl border border-white/10 bg-obsidian-900/75 p-4 backdrop-blur-sm">
-              <div className="font-display text-2xl font-black text-gold-400">24</div>
+              <div className="font-display text-2xl font-black text-gold-400">23</div>
               <div className="mt-0.5 text-xs text-slate-400">Unlockable Dungeons</div>
             </div>
           </div>
@@ -396,12 +410,12 @@ export function WebsiteHome({
             </div>
             <div className="rounded-xl border border-white/10 bg-obsidian-900/80 p-5 transition hover:border-gold-500/35">
               <h3 className="font-display text-base font-bold text-gold-300">
-                24 Unlockable Dungeons
+                23 Unlockable Dungeons
               </h3>
               <p className="mt-2 text-xs leading-relaxed text-slate-400">
                 Clearing a zone permanently unlocks its matching dungeon—from{' '}
-                <span className="text-slate-200">Fargodeep Mine</span> all the way to{' '}
-                <span className="text-slate-200">Cinderbrew Meadery</span>.
+                <span className="text-slate-200">Mines of Fargodepths</span> all the way to{' '}
+                <span className="text-slate-200">Tower of the Punished</span>.
               </p>
             </div>
             <div className="rounded-xl border border-white/10 bg-obsidian-900/80 p-5 transition hover:border-gold-500/35">
@@ -439,8 +453,18 @@ export function WebsiteHome({
                   <span
                     className="h-3 w-3 shrink-0 rounded-full"
                     style={{
-                      backgroundColor: c.color,
-                      boxShadow: `0 0 10px ${c.color}66`,
+                      background:
+                        c.name === 'Unholy Paladin'
+                          ? 'linear-gradient(135deg, #38bdf8 0%, #ff1e42 50%, #39ff14 100%)'
+                          : c.name === 'Nature Mage'
+                            ? 'linear-gradient(135deg, #f97316 0%, #22c55e 100%)'
+                            : c.color,
+                      boxShadow:
+                        c.name === 'Enoker Magi'
+                          ? '0 0 0 1.5px #00f5ff, 0 0 10px rgba(0, 245, 255, 0.85)'
+                          : c.name === 'Demon Fighter'
+                            ? '0 0 10px rgba(232, 121, 249, 0.85)'
+                            : `0 0 10px ${c.color}88`,
                     }}
                   />
                   <h3 className="font-display text-sm font-bold text-slate-100">{c.name}</h3>
@@ -451,11 +475,11 @@ export function WebsiteHome({
           </div>
         </section>
 
-        {/* 24 Zones & 24 Dungeons */}
+        {/* 23 Zones & 23 Dungeons */}
         <section id="zones" className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
           <div className="text-center">
             <h2 className="font-display text-2xl font-bold text-slate-100 sm:text-3xl">
-              24 Zones &amp; Unlockable Dungeons
+              23 Zones &amp; Unlockable Dungeons
             </h2>
             <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-400">
               Every zone spans a tense 10-minute escalation ending in a signature boss encounter for
@@ -516,14 +540,26 @@ export function WebsiteHome({
             <span className="font-display font-bold text-slate-300">Azeroth Survivorz 2d</span> ·
             Fan-made dark-fantasy survivors game · Progress saves automatically to your computer
           </div>
-          <button
-            type="button"
-            data-testid="footer-launch-game"
-            onClick={onPlayNow}
-            className="font-semibold text-gold-400 transition hover:text-gold-300 cursor-pointer"
-          >
-            Launch Game →
-          </button>
+          <div className="flex items-center gap-4">
+            <a
+              href={DONATE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="footer-donate"
+              className="inline-flex items-center gap-1.5 font-semibold text-slate-300 transition hover:text-gold-300"
+            >
+              <Coffee className="h-3.5 w-3.5 text-gold-400" aria-hidden="true" />
+              Buy me a coffee
+            </a>
+            <button
+              type="button"
+              data-testid="footer-launch-game"
+              onClick={onPlayNow}
+              className="font-semibold text-gold-400 transition hover:text-gold-300 cursor-pointer"
+            >
+              Launch Game →
+            </button>
+          </div>
         </div>
       </footer>
 
