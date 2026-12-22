@@ -34,8 +34,13 @@ export default defineConfig(() => {
           }
           if (fs.existsSync(distDir) && process.env.GITHUB_ACTIONS !== 'true') {
             const docsDir = path.resolve(__dirname, 'docs');
+            const cnamePath = path.join(docsDir, 'CNAME');
+            const preservedCname = fs.existsSync(cnamePath) ? fs.readFileSync(cnamePath) : null;
             fs.rmSync(docsDir, {recursive: true, force: true});
             fs.cpSync(distDir, docsDir, {recursive: true, force: true});
+            if (preservedCname) {
+              fs.writeFileSync(cnamePath, preservedCname);
+            }
 
             const assetsDir = path.resolve(distDir, 'assets');
             if (fs.existsSync(assetsDir)) {

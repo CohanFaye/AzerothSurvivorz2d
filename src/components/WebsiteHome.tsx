@@ -62,7 +62,6 @@ export function WebsiteHome({
   const emberCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const vpCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [embedModalOpen, setEmbedModalOpen] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
 
   const scrollToSection = (id: string) => {
@@ -155,16 +154,6 @@ export function WebsiteHome({
     rafId = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(rafId);
   }, []);
-
-  // Close video embed modal on Escape
-  useEffect(() => {
-    if (!embedModalOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setEmbedModalOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [embedModalOpen]);
 
   return (
     <div
@@ -327,22 +316,13 @@ export function WebsiteHome({
 
         {/* Gameplay Video Showcase */}
         <section id="showcase" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
-          <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <h2 className="font-display text-2xl font-bold text-slate-100 sm:text-3xl">
-                Gameplay Showcase
-              </h2>
-              <p className="mt-1 text-sm text-slate-400">
-                See spell evolutions, horde density, and boss fights in action.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setEmbedModalOpen(true)}
-              className="rounded-lg border border-white/15 bg-obsidian-900 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-gold-500/40 hover:text-gold-300 cursor-pointer"
-            >
-              How to swap video
-            </button>
+          <div className="mb-6 text-center sm:text-left">
+            <h2 className="font-display text-2xl font-bold text-slate-100 sm:text-3xl">
+              Gameplay Showcase
+            </h2>
+            <p className="mt-1 text-sm text-slate-400">
+              See spell evolutions, horde density, and boss fights in action.
+            </p>
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-gold-500/30 bg-obsidian-900 shadow-2xl">
@@ -562,63 +542,6 @@ export function WebsiteHome({
           </div>
         </div>
       </footer>
-
-      {/* Video Embed Help Modal */}
-      {embedModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setEmbedModalOpen(false);
-          }}
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-gold-500/30 bg-obsidian-900 p-6 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-slate-100">
-                Add Your Gameplay Video
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEmbedModalOpen(false)}
-                aria-label="Close modal"
-                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-slate-400 select-text">
-              Option 1: Place an MP4 named{' '}
-              <code className="rounded bg-white/10 px-1.5 py-0.5 text-gold-300 select-text">
-                gameplay.mp4
-              </code>{' '}
-              inside the{' '}
-              <code className="rounded bg-white/10 px-1.5 py-0.5 text-gold-300 select-text">
-                public/
-              </code>{' '}
-              folder. It will load automatically.
-            </p>
-            <p className="mt-3 text-xs leading-relaxed text-slate-400 select-text">
-              Option 2: Replace the{' '}
-              <code className="rounded bg-white/10 px-1.5 py-0.5 text-gold-300 select-text">
-                &lt;video&gt;
-              </code>{' '}
-              tag in{' '}
-              <code className="rounded bg-white/10 px-1.5 py-0.5 text-gold-300 select-text">
-                WebsiteHome.tsx
-              </code>{' '}
-              with a YouTube embed iframe.
-            </p>
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setEmbedModalOpen(false)}
-                className="rounded-lg bg-gold-500 px-4 py-2 text-xs font-bold text-obsidian-950 hover:bg-gold-400 cursor-pointer"
-              >
-                Got it
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
